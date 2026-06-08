@@ -1,0 +1,62 @@
+{
+  "entities": {
+    "UserSettings": {
+      "title": "User Settings",
+      "description": "User specific configuration and tokens",
+      "type": "object",
+      "properties": {
+        "tokens": {
+          "type": "object",
+          "description": "Saved Deriv API tokens"
+        },
+        "config": {
+          "type": "object",
+          "description": "Trading parameters (stake, martingale, etc)"
+        },
+        "appId": {
+          "type": "string",
+          "description": "Deriv App ID"
+        },
+        "copyTokens": {
+          "type": "array",
+          "description": "Tokens for slave nodes in copy trading"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    },
+    "TradeLog": {
+      "title": "Trade Log",
+      "description": "Information about a specific trade executed by the bot",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "time": { "type": "string" },
+        "type": { "type": "string" },
+        "stake": { "type": "number" },
+        "payout": { "type": "number" },
+        "profit": { "type": "number" },
+        "status": { "type": "string" },
+        "balanceAfter": { "type": "number" },
+        "symbol": { "type": "string" },
+        "entrySpot": { "type": "number" },
+        "exitSpot": { "type": "number" },
+        "botName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "time", "type", "stake", "status", "symbol"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/private/settings": {
+      "schema": "UserSettings",
+      "description": "Private user configuration and secrets"
+    },
+    "/users/{userId}/history/{tradeId}": {
+      "schema": "TradeLog",
+      "description": "User's trade history"
+    }
+  }
+}
