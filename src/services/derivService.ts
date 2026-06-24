@@ -4,35 +4,73 @@
  */
 
 import { Tick } from '../types';
+import { safeLocalStorage } from '../lib/safeStorage';
 
 export class DerivService {
   private ws: WebSocket | null = null;
-  private appId: string = '1089'; // Default App ID
+  private appId: string = '33CghEw1sNiHi9NkWtpRI'; // Default App ID
   private reconnectCount = 0;
   private maxReconnects = 999999;
   private minReconnectInterval = 2000;
   private maxReconnectInterval = 30000;
   private lastToken: string | undefined = undefined;
   private activeSubscriptions = new Set<string>();
+  private subscriptionIds = new Map<string, string>();
   private isBalanceSubscribed: boolean = false;
+  private authorizedQueue: any[] = [];
+  private connectionQueue: any[] = [];
   public isAuthorized: boolean = false;
+  public isGuestModePrivate: boolean = false;
+  private simulatedContracts: any[] = [];
   private onMessageCallbacks: ((data: any) => void)[] = [];
   private onApiErrorCallback: (error: { code: string; message: string; req_id?: any; msg_type: string }) => void = () => {};
-  private onOpenCallback: () => void = () => {};
+  private lastAuthorizeResponse: any = null;
+  private lastBalanceResponse: any = null;
+  private lastTickResponses = new Map<string, any>();
+  private onOpenCallbacks: (() => void)[] = [];
   private onCloseCallback: () => void = () => {};
   private onErrorCallback: (error: any) => void = () => {};
   private onStatusChangeCallback: (status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting', meta?: any) => void = () => {};
 
   constructor(token?: string, appId?: string) {
-    if (appId) {
-      this.setAppId(appId);
+    let initialToken = token;
+    let initialAppId = appId;
+    if (typeof window !== 'undefined') {
+      if (!initialToken) {
+        initialToken = safeLocalStorage.getItem('rayz_token') || undefined;
+        if (initialToken === 'guest') {
+          initialToken = undefined;
+        }
+      }
+      if (!initialAppId) {
+        initialAppId = safeLocalStorage.getItem('rayz_app_id') || undefined;
+        if (!initialAppId) {
+          initialAppId = '33CghEw1sNiHi9NkWtpRI';
+          safeLocalStorage.setItem('rayz_app_id', initialAppId);
+        }
+      }
     }
-    this.connect(token);
+    if (initialAppId) {
+      this.setAppId(initialAppId);
+    }
+    this.connect(initialToken);
   }
 
   public connect(token?: string) {
     const wsUrl = `wss://ws.binaryws.com/websockets/v3?app_id=${this.appId}`;
     this.onStatusChangeCallback('connecting');
+
+    const cleanToken = (token && token !== 'guest') ? token : undefined;
+    const tokenChanged = !!(cleanToken && cleanToken !== this.lastToken);
+
+    this.isGuestModePrivate = !cleanToken;
+    this.isAuthorized = false;
+    this.reconnectCount = 0; // Reset reconnect count on explicit connection request
+
+    if (this.isGuestModePrivate) {
+      this.lastAuthorizeResponse = null;
+      this.lastBalanceResponse = null;
+    }
 
     if (this.ws) {
       // Robust App ID comparison by checking the URL parameters
@@ -49,14 +87,42 @@ export class DerivService {
       if (this.ws.readyState === WebSocket.OPEN) {
         if (isSameAppId) {
           // Update lastToken if a new one is provided
-          const tokenChanged = token && token !== this.lastToken;
-          if (token) this.lastToken = token;
+          if (cleanToken) this.lastToken = cleanToken;
           
           // Re-authorize if token changed or we're not currently authorized
-          if (tokenChanged || (token && !this.isAuthorized)) {
+          if (cleanToken && (tokenChanged || !this.isAuthorized)) {
             console.log(`DerivService: Token changed or unauthorized on open socket. Re-authorizing with App ID ${this.appId}...`);
             this.isAuthorized = false; // Reset before new attempt
-            this.authorize(token);
+            this.authorize(cleanToken);
+          } else if (this.isGuestModePrivate) {
+            // Trigger simulated authorize instantly
+            console.log("DerivService: Re-triggering simulated authorize on already open socket");
+            setTimeout(() => {
+              const authResponse = {
+                msg_type: 'authorize',
+                authorize: {
+                  balance: this.getGuestBalance(),
+                  currency: 'USD',
+                  email: 'guest@rayz.pro',
+                  fullname: 'RAYZ Guest Pro',
+                  is_virtual: 1,
+                  loginid: 'GUEST12345',
+                  scopes: ['read', 'trade']
+                }
+              };
+              this.triggerCallbacks(authResponse);
+              
+              const balanceResponse = {
+                msg_type: 'balance',
+                balance: {
+                  balance: this.getGuestBalance(),
+                  currency: 'USD',
+                  id: 'guest_balance_id',
+                  loginid: 'GUEST12345'
+                }
+              };
+              this.triggerCallbacks(balanceResponse);
+            }, 50);
           }
           this.onStatusChangeCallback('connected');
           return;
@@ -68,8 +134,8 @@ export class DerivService {
         oldWs.close();
       } else if (this.ws.readyState === WebSocket.CONNECTING) {
         if (isSameAppId) {
-          if (token) {
-            this.lastToken = token;
+          if (cleanToken) {
+            this.lastToken = cleanToken;
           }
           return;
         }
@@ -79,9 +145,7 @@ export class DerivService {
       }
     }
 
-    this.isAuthorized = false;
-    this.isBalanceSubscribed = false;
-    this.lastToken = token;
+    this.lastToken = cleanToken;
     
     try {
       this.ws = new WebSocket(wsUrl);
@@ -98,26 +162,48 @@ export class DerivService {
       console.log('Connected to Deriv');
       this.reconnectCount = 0;
       this.onStatusChangeCallback('connected');
-      // Always use the latest token stored in the service
+      
       if (this.lastToken) {
         this.authorize(this.lastToken);
       }
-      // Re-subscribe to active subscriptions on newly created websocket connection
-      this.activeSubscriptions.forEach(symbol => {
-        console.log(`DerivService: Auto re-subscribing ticks stream for ${symbol} on reconnection`);
-        this.send({ 
-          ticks_history: symbol, 
-          subscribe: 1,
-          end: 'latest',
-          count: 75,
-          style: 'ticks'
+
+      // Re-subscribe to active subscriptions on newly created websocket connection (only for guest mode; auth-mode re-subscribes after successful authorization)
+      if (this.isGuestModePrivate) {
+        this.activeSubscriptions.forEach(symbol => {
+          console.log(`DerivService: Auto re-subscribing ticks stream for ${symbol} on guest reconnection`);
+          this.send({ 
+            ticks_history: symbol, 
+            subscribe: 1,
+            end: 'latest',
+            count: 75,
+            style: 'ticks'
+          });
         });
-      });
+      }
       if (this.isBalanceSubscribed) {
         console.log('DerivService: Auto re-subscribing balance stream on reconnection');
-        this.send({ balance: 1, subscribe: 1 });
+        if (this.isGuestModePrivate) {
+          this.sendSimulatedBalance(this.getGuestBalance());
+        } else {
+          if (this.isAuthorized) {
+            this.send({ balance: 1, subscribe: 1 });
+          } else {
+            console.log('DerivService: Auto balance re-subscription deferred until authorized.');
+          }
+        }
       }
-      this.onOpenCallback();
+      if (this.connectionQueue.length > 0) {
+        console.log(`[QUEUE] WebSocket is OPEN. Draining ${this.connectionQueue.length} queued public/connection messages.`);
+        const toSend = [...this.connectionQueue];
+        this.connectionQueue = [];
+        toSend.forEach(payload => {
+          this.send(payload);
+        });
+      }
+
+      this.onOpenCallbacks.forEach(cb => {
+        try { cb(); } catch (err) { console.error('Error in onOpenCallback:', err); }
+      });
       this.startKeepAlive();
     };
 
@@ -126,31 +212,112 @@ export class DerivService {
       try {
         const data = JSON.parse(event.data.toString());
         
-        // Centralized Error Handling
-        if (data.error) {
-          console.error(`Deriv API Error [${data.msg_type}] (App ID: ${this.appId}):`, data.error);
-          
-          if (data.msg_type === 'authorize') {
-            this.isAuthorized = false; // Ensure we reset on auth failure
-            
-            if (data.error.code === 'InvalidToken') {
-               console.error(`DerivService: The token provided is invalid for App ID ${this.appId}. Token prefix: ${this.lastToken ? this.lastToken.substring(0, 4) : 'none'}...`);
-               // Stop auto-reconnect on invalid token to avoid error loops
-               this.reconnectCount = this.maxReconnects;
-               console.warn('DerivService: Stopping auto-reconnect due to InvalidToken.');
+        // Cache live streams for instant, zero-delay UI rendering
+        if (data.msg_type === 'authorize' && !data.error) {
+          this.lastAuthorizeResponse = data;
+        } else if (data.msg_type === 'balance' && !data.error) {
+          this.lastBalanceResponse = data;
+        } else if (data.msg_type === 'tick' && data.tick) {
+          this.lastTickResponses.set(data.tick.symbol, data);
+        }
+
+        if (this.isGuestModePrivate && data.msg_type === 'tick' && data.tick) {
+          this.tickSimulatedContracts(data.tick);
+        }
+        
+        if (data.subscription && data.subscription.id) {
+          const subId = data.subscription.id;
+          let subSymbol = "";
+          if (data.tick && data.tick.symbol) {
+            subSymbol = data.tick.symbol;
+          } else if (data.echo_req && (data.echo_req.ticks_history || data.echo_req.ticks)) {
+            subSymbol = data.echo_req.ticks_history || data.echo_req.ticks;
+          }
+          if (subSymbol) {
+            this.subscriptionIds.set(subSymbol, subId);
+            if (!this.activeSubscriptions.has(subSymbol)) {
+              console.log(`[RACE-GUARD] Forgetting unwanted async subscription received after unsubscription: ${subSymbol}`);
+              this.send({ forget: subId });
+              this.subscriptionIds.delete(subSymbol);
             }
           }
+        }
+
+        // Centralized Error Handling
+        if (data.error) {
+          const errMsg = data.error.message?.toLowerCase() || '';
+          const isAlreadySubscribed = data.error.code === 'AlreadySubscribed' || errMsg.includes('already subscribed');
           
-          this.onApiErrorCallback({
-            code: data.error.code,
-            message: data.error.message,
-            req_id: data.req_id,
-            msg_type: data.msg_type
-          });
+          if (isAlreadySubscribed) {
+            console.log(`[RACE-GUARD] Silencing benign already-subscribed message: ${data.error.message}`);
+          } else {
+            const isAccountDisabled = errMsg.includes('account is disabled') ||
+                                      errMsg.includes('account disabled') ||
+                                      data.error.code?.toLowerCase().includes('accountdisabled');
+            
+            const errCode = data.error.code || '';
+            const isInvalidToken = errCode === 'InvalidToken' || errMsg.includes('token is invalid') || errMsg.includes('invalid token');
+            if (isAccountDisabled || isInvalidToken) {
+              console.warn(`Deriv Account Issue [${data.msg_type}] (App ID: ${this.appId}): ${errCode} - ${data.error.message}`);
+            } else {
+              console.error(`Deriv API Error [${data.msg_type}] (App ID: ${this.appId}):`, data.error);
+            }
+            
+            if (data.msg_type === 'authorize') {
+              this.isAuthorized = false; // Ensure we reset on auth failure
+              this.authorizedQueue = []; // Clear queue on auth failure
+              
+              const isFatalAuthError = data.error.code === 'InvalidToken' || 
+                                       data.error.code?.includes('AppId') || 
+                                       data.error.code?.includes('AppID') || 
+                                       data.error.message?.toLowerCase().includes('token') ||
+                                       data.error.message?.toLowerCase().includes('app id');
+              
+              if (isFatalAuthError) {
+                 console.warn(`DerivService: Stopping auto-reconnect due to fatal auth/App ID error: ${data.error.code} - ${data.error.message}`);
+                 this.reconnectCount = this.maxReconnects;
+              }
+            }
+            
+            this.onApiErrorCallback({
+              code: data.error.code,
+              message: data.error.message,
+              req_id: data.req_id,
+              msg_type: data.msg_type
+            });
+          }
         }
 
         if (data.msg_type === 'authorize' && !data.error) {
           this.isAuthorized = true;
+          
+          // Clear sub ids as successful authorization implicitly cancels any existing subscriptions on Deriv's end
+          this.subscriptionIds.clear();
+          
+          if (this.isBalanceSubscribed && !this.isGuestModePrivate) {
+            console.log('DerivService: Connection authorized, subscribing to live balance stream now.');
+            this.send({ balance: 1, subscribe: 1 });
+          }
+          
+          // Re-subscribe to active subscriptions now that authorization is fully acknowledged
+          this.activeSubscriptions.forEach(symbol => {
+            console.log(`DerivService: Re-subscribing ticks stream for ${symbol} after successful authorize`);
+            this.send({ 
+              ticks_history: symbol, 
+              subscribe: 1,
+              end: 'latest',
+              count: 75,
+              style: 'ticks'
+            });
+          });
+          if (this.authorizedQueue.length > 0) {
+            console.log(`DerivService: Authorized successfully. Draining ${this.authorizedQueue.length} queued messages.`);
+            const toSend = [...this.authorizedQueue];
+            this.authorizedQueue = [];
+            toSend.forEach(payload => {
+              this.send(payload);
+            });
+          }
         }
         this.onMessageCallbacks.forEach(cb => {
           try {
@@ -171,7 +338,8 @@ export class DerivService {
       }
       console.log('Disconnected from Deriv');
       this.isAuthorized = false;
-      this.isBalanceSubscribed = false;
+      this.authorizedQueue = [];
+      // Do NOT set isBalanceSubscribed to false to allow auto-resubscribe after reconnecting
       this.onCloseCallback();
 
       // Attempt reconnection with Exponential Backoff
@@ -260,7 +428,17 @@ export class DerivService {
   }
 
   public subscribeTicks(symbol: string) {
-    if (this.activeSubscriptions.has(symbol)) return;
+    if (this.activeSubscriptions.has(symbol)) {
+      // If already subscribed, request a one-off history payload so that newly selected 
+      // views or digits flow are populated/refreshed instantly without waiting for ticks.
+      this.send({
+        ticks_history: symbol,
+        end: 'latest',
+        count: 75,
+        style: 'ticks'
+      });
+      return;
+    }
     
     this.activeSubscriptions.add(symbol);
     // Use ticks_history with subscribe: 1 to get last 75 ticks + live stream
@@ -276,21 +454,48 @@ export class DerivService {
   public subscribeBalance() {
     if (this.isBalanceSubscribed) return;
     this.isBalanceSubscribed = true;
-    this.send({ balance: 1, subscribe: 1 });
+    if (this.isGuestModePrivate) {
+      setTimeout(() => {
+        this.sendSimulatedBalance(this.getGuestBalance());
+      }, 50);
+    } else {
+      if (this.isAuthorized) {
+        this.send({ balance: 1, subscribe: 1 });
+      } else {
+        console.log('DerivService: subscribeBalance deferred until authorized.');
+      }
+    }
   }
 
   public unsubscribeTicks(symbol?: string) {
     if (symbol) {
-      if (this.activeSubscriptions.has(symbol)) {
-        // Technically we should use forget with the ID, but forget_all for specific symbol 
-        // doesn't exist in same way. We'll just stop tracking it.
-        // To properly forget, we would need the subscription ID from the message.
-        this.activeSubscriptions.delete(symbol);
+      this.activeSubscriptions.delete(symbol);
+      const subId = this.subscriptionIds.get(symbol);
+      if (subId) {
+        this.send({ forget: subId });
+        this.subscriptionIds.delete(symbol);
       }
     } else {
+      const symbols = Array.from(this.activeSubscriptions);
+      if (symbols.length > 0) {
+        symbols.forEach(sym => {
+          this.activeSubscriptions.delete(sym);
+          const subId = this.subscriptionIds.get(sym);
+          if (subId) {
+            this.send({ forget: subId });
+            this.subscriptionIds.delete(sym);
+          }
+        });
+      } else {
+        this.send({ forget_all: 'ticks' });
+      }
       this.activeSubscriptions.clear();
-      this.send({ forget_all: 'ticks' });
+      this.subscriptionIds.clear();
     }
+  }
+
+  public getActiveSubscriptions(): string[] {
+    return Array.from(this.activeSubscriptions);
   }
 
   public getActiveSymbols() {
@@ -317,6 +522,11 @@ export class DerivService {
     currency?: string;
     passthrough?: any;
   }) {
+    if (this.isGuestModePrivate) {
+      this.placeSimulatedTrade(params);
+      return;
+    }
+
     const stake = Number(params.amount.toFixed(2));
     const requestId = Math.floor(Math.random() * 1000000);
     
@@ -379,13 +589,91 @@ export class DerivService {
   }
 
   public send(request: any) {
-    if (this.ws?.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(request));
+    if (!request) return;
+
+    // Check if the request requires authorization.
+    // Public non-authorized endpoints are: ping, ticks, ticks_history, authorize, forget, forget_all, active_symbols
+    const publicTypes = ['ping', 'ticks', 'ticks_history', 'authorize', 'forget', 'forget_all', 'active_symbols'];
+
+    // Find the primary fields in the request
+    const requestType = Object.keys(request).find(k => k !== 'req_id' && k !== 'passthrough' && k !== 'subscribe');
+
+    // 1. If connection is NOT open, queue in connectionQueue
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      console.log(`[QUEUE] Queueing request of type "${requestType || 'unknown'}" until WebSocket is OPEN.`);
+      this.connectionQueue.push(request);
+      return;
     }
+
+    // 2. If open, check authorization requirements
+    if (!this.isGuestModePrivate && !this.isAuthorized && requestType && !publicTypes.includes(requestType) && this.lastToken) {
+      console.log(`DerivService: Queueing request of type "${requestType}" until connection is fully authorized.`);
+      this.authorizedQueue.push(request);
+      return;
+    }
+
+    this.ws.send(JSON.stringify(request));
   }
 
   public onMessage(callback: (data: any) => void) {
     this.onMessageCallbacks.push(callback);
+
+    // Replay cached authorize response immediately if available (for real or demo tokens)
+    if (this.lastAuthorizeResponse) {
+      const auth = this.lastAuthorizeResponse;
+      setTimeout(() => {
+        try { callback(auth); } catch (e) {}
+      }, 0);
+    }
+
+    // Replay cached balance response immediately if available
+    if (this.lastBalanceResponse) {
+      const bal = this.lastBalanceResponse;
+      setTimeout(() => {
+        try { callback(bal); } catch (e) {}
+      }, 0);
+    }
+
+    // Replay cached ticks immediately for any active subscriptions
+    if (this.lastTickResponses.size > 0) {
+      this.lastTickResponses.forEach((tickData) => {
+        setTimeout(() => {
+          try { callback(tickData); } catch (e) {}
+        }, 0);
+      });
+    }
+
+    // If guest mode is active, and no cached authorize exists, immediately replay simulated authorization
+    // and balance to ensure components mounting post-connection are synchronized instantly.
+    if (this.isGuestModePrivate && !this.lastAuthorizeResponse) {
+      setTimeout(() => {
+        const authResponse = {
+          msg_type: 'authorize',
+          authorize: {
+            balance: this.getGuestBalance(),
+            currency: 'USD',
+            email: 'guest@rayz.pro',
+            fullname: 'RAYZ Guest Pro',
+            is_virtual: 1,
+            loginid: 'GUEST12345',
+            scopes: ['read', 'trade']
+          }
+        };
+        try { callback(authResponse); } catch (e) {}
+
+        const balanceResponse = {
+          msg_type: 'balance',
+          balance: {
+            balance: this.getGuestBalance(),
+            currency: 'USD',
+            id: 'guest_balance_id',
+            loginid: 'GUEST12345'
+          }
+        };
+        try { callback(balanceResponse); } catch (e) {}
+      }, 50);
+    }
+
     return () => {
       this.onMessageCallbacks = this.onMessageCallbacks.filter(cb => cb !== callback);
     };
@@ -400,10 +688,13 @@ export class DerivService {
   }
 
   public onOpen(callback: () => void) {
-    this.onOpenCallback = callback;
+    this.onOpenCallbacks.push(callback);
     if (this.isConnected()) {
-      callback();
+      try { callback(); } catch (err) { console.error(err); }
     }
+    return () => {
+      this.onOpenCallbacks = this.onOpenCallbacks.filter(cb => cb !== callback);
+    };
   }
 
   public onClose(callback: () => void) {
@@ -419,6 +710,10 @@ export class DerivService {
   }
 
   public disconnect() {
+    this.lastAuthorizeResponse = null;
+    this.lastBalanceResponse = null;
+    this.lastTickResponses.clear();
+
     if (this.keepAliveInterval) {
       clearInterval(this.keepAliveInterval);
       this.keepAliveInterval = null;
@@ -431,6 +726,213 @@ export class DerivService {
     if (currentWs) {
       currentWs.close();
     }
+  }
+
+  private getGuestBalance(): number {
+    const saved = safeLocalStorage.getItem('rayz_guest_balance');
+    return saved ? parseFloat(saved) : 5000.0;
+  }
+
+  private setGuestBalance(bal: number) {
+    safeLocalStorage.setItem('rayz_guest_balance', bal.toFixed(2));
+    this.sendSimulatedBalance(bal);
+  }
+
+  private sendSimulatedBalance(bal: number) {
+    const balanceMsg = {
+      msg_type: 'balance',
+      balance: {
+        balance: bal,
+        currency: 'USD',
+        id: 'guest_balance_id',
+        loginid: 'GUEST12345'
+      }
+    };
+    this.triggerCallbacks(balanceMsg);
+  }
+
+  private triggerCallbacks(data: any) {
+    this.onMessageCallbacks.forEach(cb => {
+      try { cb(data); } catch (e) { console.error('Error in callback:', e); }
+    });
+  }
+
+  private getLocalPricePrecision(symbol: string): number {
+    if (symbol.includes('1HZ') || symbol.includes('100')) return 2;
+    if (symbol.includes('10') || symbol.includes('25') || symbol.includes('50') || symbol.includes('75')) return 4;
+    return 4; // default
+  }
+
+  private getLastDigit(price: number, symbol: string): number {
+    const prec = this.getLocalPricePrecision(symbol);
+    const str = price.toFixed(prec);
+    return parseInt(str[str.length - 1], 10);
+  }
+
+  private getLocalProfitRatio(type: string, barrier: number): number {
+    switch (type) {
+      case 'DIGITMATCH': return 8.09;
+      case 'DIGITDIFF': return 0.098;
+      case 'DIGITEVEN':
+      case 'DIGITODD': return 0.95;
+      case 'DIGITOVER': {
+        if (barrier === 1) return 0.18;
+        if (barrier === 2) return 0.38;
+        if (barrier === 3) return 0.57;
+        if (barrier === 4) return 0.90;
+        if (barrier === 5) return 1.35;
+        return 0.5;
+      }
+      case 'DIGITUNDER': {
+        if (barrier === 8) return 0.18;
+        if (barrier === 7) return 0.38;
+        if (barrier === 6) return 0.57;
+        if (barrier === 5) return 0.90;
+        if (barrier === 4) return 1.35;
+        return 0.5;
+      }
+      default: return 0.95;
+    }
+  }
+
+  private evaluateOutcome(type: string, barrier: number, entryPrice: number, exitPrice: number, symbol: string): boolean {
+    const digit = this.getLastDigit(exitPrice, symbol);
+    switch (type) {
+      case 'DIGITMATCH': return digit === barrier;
+      case 'DIGITDIFF': return digit !== barrier;
+      case 'DIGITEVEN': return digit % 2 === 0;
+      case 'DIGITODD': return digit % 2 !== 0;
+      case 'DIGITOVER': return digit > barrier;
+      case 'DIGITUNDER': return digit < barrier;
+      default: return false;
+    }
+  }
+
+  private placeSimulatedTrade(params: any) {
+    const contractId = Math.floor(Math.random() * 100000000);
+    const cost = params.amount;
+    
+    // Deduct from simulated balance!
+    const currentBal = this.getGuestBalance();
+    const newBal = Math.max(0, currentBal - cost);
+    this.setGuestBalance(newBal);
+
+    const newSimContract = {
+      id: contractId,
+      symbol: params.symbol,
+      contractType: params.contract_type,
+      barrier: params.barrier,
+      amount: params.amount,
+      duration: params.duration || 1,
+      ticksReceived: 0,
+      entryPrice: null as number | null,
+      passthrough: params.passthrough
+    };
+    
+    this.simulatedContracts.push(newSimContract);
+
+    // Trigger buy message
+    const buyResponse = {
+      msg_type: 'buy',
+      echo_req: {
+        buy: 1,
+        price: params.amount,
+        req_id: Math.floor(Math.random() * 1000000),
+        subscribe: 1,
+        passthrough: params.passthrough,
+        parameters: {
+          amount: params.amount,
+          basis: 'stake',
+          contract_type: params.contract_type,
+          currency: params.currency || 'USD',
+          duration: params.duration || 1,
+          duration_unit: params.duration_unit || 't',
+          symbol: params.symbol,
+          barrier: params.barrier?.toString()
+        }
+      },
+      buy: {
+        balance_after: newBal,
+        buy_price: params.amount,
+        contract_id: contractId,
+        longcode: `Simulated ${params.contract_type} on ${params.symbol}`,
+        payout: params.amount * (1 + this.getLocalProfitRatio(params.contract_type, params.barrier)),
+        purchase_time: Math.floor(Date.now() / 1000),
+        shortcode: "..."
+      }
+    };
+
+    setTimeout(() => {
+      this.triggerCallbacks(buyResponse);
+    }, 50);
+  }
+
+  private tickSimulatedContracts(tick: { symbol: string; quote: number; epoch: number }) {
+    this.simulatedContracts = this.simulatedContracts.filter(c => {
+      if (c.symbol !== tick.symbol) return true;
+
+      c.ticksReceived++;
+
+      // Tick 1 (immediately after purchase) is the entry tick
+      if (c.ticksReceived === 1) {
+        c.entryPrice = tick.quote;
+        this.sendSimulatedOpenContract(c, tick.quote, 'open', 0);
+      }
+
+      // Tick N is index count = c.duration. If duration is 1 tick, standard exit is on tick 2 or tick 1?
+      // On Deriv, if duration = 1 tick, Tick 1 after purchase is entry tick, Tick 2 is exit tick.
+      // Therefore, if duration = 1, ticksReceived needs to be > 1 to have an exit tick!
+      if (c.ticksReceived > c.duration) {
+        const entryPriceVal = c.entryPrice || tick.quote;
+        const exitPriceVal = tick.quote;
+        
+        const isWin = this.evaluateOutcome(c.contractType, c.barrier, entryPriceVal, exitPriceVal, c.symbol);
+        
+        const ratio = this.getLocalProfitRatio(c.contractType, c.barrier);
+        const profit = isWin ? c.amount * ratio : -c.amount;
+        const payout = isWin ? c.amount * (1 + ratio) : 0;
+        
+        // Update balance!
+        if (isWin) {
+          const bal = this.getGuestBalance();
+          this.setGuestBalance(bal + payout);
+        }
+        
+        this.sendSimulatedOpenContract(c, exitPriceVal, isWin ? 'won' : 'lost', profit);
+        
+        return false; // remove from list
+      }
+
+      return true; // keep in list
+    });
+  }
+
+  private sendSimulatedOpenContract(c: any, price: number, status: 'open' | 'won' | 'lost', profit: number) {
+    const isFinished = status === 'won' || status === 'lost';
+    const ratio = this.getLocalProfitRatio(c.contractType, c.barrier);
+    const contract = {
+      status,
+      contract_id: c.id,
+      contract_type: c.contractType,
+      buy_price: c.amount,
+      profit: isFinished ? profit : 0,
+      payout: isFinished ? (status === 'won' ? c.amount * (1 + ratio) : 0) : 0,
+      underlying: c.symbol,
+      barrier: c.barrier?.toString(),
+      is_sold: isFinished ? 1 : 0,
+      current_spot: price,
+      exit_tick: isFinished ? price : undefined
+    };
+
+    const openResponse = {
+      msg_type: 'proposal_open_contract',
+      echo_req: {
+        passthrough: c.passthrough
+      },
+      proposal_open_contract: contract
+    };
+
+    this.triggerCallbacks(openResponse);
   }
 }
 

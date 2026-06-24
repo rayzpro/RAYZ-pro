@@ -36,8 +36,20 @@
     </div>
 
     <script>
-        // Extract parameters from URL
+        // Extract parameters from URL and Hash
         const params = new URLSearchParams(window.location.search);
+        let state = params.get('state') || '';
+        
+        // Re-check hash just in case, handling front-end routers with paths inside the hash
+        let hashStr = window.location.hash.substring(1);
+        if (hashStr.includes('?')) {
+            hashStr = hashStr.split('?')[1];
+        }
+        const hashParams = new URLSearchParams(hashStr);
+        if (!state) {
+            state = hashParams.get('state') || '';
+        }
+
         const accounts = [];
         
         // Deriv sends tokens as token1, token2... and accounts as acct1, acct2...
@@ -50,44 +62,92 @@
             }
         }
 
-        if (accounts.length > 0) {
-            // Signal success to main window
-            if (window.opener) {
-                window.opener.postMessage({ 
-                    type: 'DERIV_OAUTH_SUCCESS', 
-                    accounts 
-                }, '*');
-                
-                // Allow a small delay for message to be received before closing
-                setTimeout(() => window.close(), 500);
-            } else {
-                // Fallback for same-tab login (unlikely in this design but good to have)
-                localStorage.setItem('deriv_oauth_payload', JSON.stringify({ accounts, timestamp: Date.now() }));
-                window.location.href = '/';
-            }
-        } else {
-            // Re-check hash just in case
-            const hashParams = new URLSearchParams(window.location.hash.substring(1));
-            const hashAccounts = [];
+        if (accounts.length === 0 && hashStr) {
             for (let i = 1; i <= 10; i++) {
                 const token = hashParams.get(`token${i}`);
                 const acct = hashParams.get(`acct${i}`);
-                if (token && acct) hashAccounts.push({ token, acct });
+                const cur = hashParams.get(`cur${i}`);
+                if (token && acct) accounts.push({ token, acct, cur });
             }
-            
-            if (hashAccounts.length > 0) {
-                 if (window.opener) {
-                    window.opener.postMessage({ type: 'DERIV_OAUTH_SUCCESS', accounts: hashAccounts }, '*');
-                    setTimeout(() => window.close(), 500);
-                } else {
-                    localStorage.setItem('deriv_oauth_payload', JSON.stringify({ accounts: hashAccounts, timestamp: Date.now() }));
-                    window.location.href = '/';
+        }
+
+        let hasOpener = false;
+        try {
+            hasOpener = !!window.opener;
+        } catch (e) {
+            console.warn("Accessing window.opener was blocked:", e);
+        }
+
+        function redirectToApp() {
+            if (state) {
+                try {
+                    const decodedState = decodeURIComponent(state);
+                    const stateUrl = new URL(decodedState);
+                    // Redirect directly to the app home page of the state origin with all oauth parameters
+                    const targetUrl = stateUrl.origin + '/' + window.location.search + window.location.hash;
+                    console.log("Redirecting to app target URL: " + targetUrl);
+                    window.location.href = targetUrl;
+                    return;
+                } catch (e) {
+                    console.warn("Invalid state URL:", e);
                 }
-            } else {
-                document.querySelector('.text').textContent = "Authorization Failed or Cancelled.";
-                document.querySelector('.loader').style.display = 'none';
-                setTimeout(() => window.close(), 3000);
             }
+            window.location.href = '/';
+        }
+
+        if (accounts.length > 0) {
+            // Store locally just in case same origin
+            try {
+                localStorage.setItem('deriv_oauth_payload', JSON.stringify({ accounts, timestamp: Date.now() }));
+            } catch (e) {
+                console.warn("localStorage access denied in callback.html:", e);
+            }
+
+            // Signal success to main window
+            if (hasOpener) {
+                try {
+                    window.opener.postMessage({ 
+                        type: 'DERIV_OAUTH_SUCCESS', 
+                        accounts 
+                    }, '*');
+                } catch (e) {
+                    console.error("Failed to post message to opener:", e);
+                }
+                
+                // Allow a small delay (800ms) for message to be processed before closing/redirecting
+                setTimeout(() => {
+                    let closed = false;
+                    try {
+                        window.close();
+                        closed = true;
+                    } catch (e) {
+                        console.warn("Failed to close window:", e);
+                    }
+                    if (!closed) {
+                        redirectToApp();
+                    }
+                }, 800);
+            } else {
+                // Fallback for same-tab login - redirect directly to main app so mount effect processes it
+                redirectToApp();
+            }
+        } else {
+            document.querySelector('.text').textContent = "Authorization Failed or Cancelled.";
+            document.querySelector('.loader').style.display = 'none';
+            setTimeout(() => {
+                let closed = false;
+                if (hasOpener) {
+                    try {
+                        window.close();
+                        closed = true;
+                    } catch (e) {
+                        console.warn("Failed to close window:", e);
+                    }
+                }
+                if (!closed) {
+                    redirectToApp();
+                }
+            }, 3000);
         }
     </script>
 </body>

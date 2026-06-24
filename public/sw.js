@@ -29,10 +29,24 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Let network requests complete normally, fallback to cache if offline
+  // Only handle GET requests and http/https schemes
+  if (event.request.method !== 'GET' || !event.request.url.startsWith('http')) {
+    return;
+  }
+
   event.respondWith(
-    fetch(event.request).catch(() => {
-      return caches.match(event.request);
+    fetch(event.request).catch((err) => {
+      return caches.match(event.request).then((response) => {
+        if (response) {
+          return response;
+        }
+        // Return a clean error response instead of throwing, which can cause unhandled exceptions that bubble up as "Script error"
+        return new Response('Network request failed', {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: { 'Content-Type': 'text/plain' }
+        });
+      });
     })
   );
 });

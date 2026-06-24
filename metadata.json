@@ -1,5 +1,5 @@
 {
-  "name": "RAYZ PRO",
+  "name": "RAYZ pro",
   "description": "Professional Deriv Third-Party Trading Terminal with advanced algorithmic analysis and automated bot integration.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
