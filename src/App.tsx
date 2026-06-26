@@ -763,7 +763,7 @@ export default function App() {
     }
     const savedId = safeLocalStorage.getItem('rayz_app_id');
     if (!savedId) {
-      safeLocalStorage.setItem('rayz_app_id', '33CghEw1sNiHi9NkWtpRI');
+      safeLocalStorage.setItem('rayz_app_id', '33DvVLMkpn3LE0OFVU3GG');
     }
   }
 
@@ -798,10 +798,10 @@ export default function App() {
     const savedId = safeLocalStorage.getItem('rayz_app_id');
     const currentToken = safeLocalStorage.getItem('rayz_token') || 'guest';
     if (currentToken.startsWith('pat_') || currentToken.startsWith('pat_e7') || currentToken.startsWith('pat_6d')) {
-      return '33CghEw1sNiHi9NkWtpRI';
+      return '33DvVLMkpn3LE0OFVU3GG';
     }
     if (savedId) return savedId;
-    return '33CghEw1sNiHi9NkWtpRI';
+    return '33DvVLMkpn3LE0OFVU3GG';
   });
   const [autoLoginAttempted, setAutoLoginAttempted] = useState(false);
   const [selectedMarket, setSelectedMarket] = useState(VOLATILITY_INDEXES[0]);
@@ -1115,7 +1115,7 @@ export default function App() {
     return safeLocalStorage.getItem('rayz_copier_token') || '';
   });
   const [realCopierAppId, setRealCopierAppId] = useState<string>(() => {
-    return safeLocalStorage.getItem('rayz_copier_app_id') || '33CghEw1sNiHi9NkWtpRI';
+    return safeLocalStorage.getItem('rayz_copier_app_id') || '33DvVLMkpn3LE0OFVU3GG';
   });
   const [demoToRealStatus, setDemoToRealStatus] = useState<string>('Inactive');
   const demoToRealConnectionRef = useRef<DerivService | null>(null);
@@ -1137,7 +1137,7 @@ export default function App() {
       if (item.isActive && !copyConnectionsRef.current.has(item.token)) {
         try {
           const isRealType = !item.token.startsWith('VRTC') && !item.token.toLowerCase().includes('demo');
-          const targetAppIdForCopy = (isRealType && appId === '1089') ? '33CghEw1sNiHi9NkWtpRI' : appId;
+          const targetAppIdForCopy = (isRealType && appId === '1089') ? '33DvVLMkpn3LE0OFVU3GG' : appId;
           const conn = new DerivService(item.token, targetAppIdForCopy);
           copyConnectionsRef.current.set(item.token, conn);
           
@@ -1493,7 +1493,7 @@ export default function App() {
 
   useEffect(() => {
     const effectiveToken = realCopierToken || savedTokens.real;
-    const effectiveAppId = realCopierAppId || (appId === '1089' ? '33CghEw1sNiHi9NkWtpRI' : appId);
+    const effectiveAppId = realCopierAppId || (appId === '1089' ? '33DvVLMkpn3LE0OFVU3GG' : appId);
 
     if (isDemoToRealCopyingEnabled && accountType === 'Demo' && effectiveToken) {
       if (!demoToRealConnectionRef.current) {
@@ -2886,7 +2886,7 @@ export default function App() {
             // Self-healing: if connection exists but is stale, re-connect elements
             if (savedTokens.real) {
               if (!demoToRealConnectionRef.current) {
-                const targetAppIdForCopy = appId === '1089' ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                const targetAppIdForCopy = appId === '1089' ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                 demoToRealConnectionRef.current = new DerivService(savedTokens.real, targetAppIdForCopy);
               } else {
                 demoToRealConnectionRef.current.connect(savedTokens.real);
@@ -3049,7 +3049,7 @@ export default function App() {
       const isMasterTrader = activeBotIdRef.current === 'MASTER_TRADER';
       
       let isPreTradeLimitHit = false;
-      if (isRayzMatches) {
+      if (isRayzMatches || isMatchesFixer) {
         isPreTradeLimitHit = false;
       } else if (isMasterTrader) {
         const dailyProfitGoal = configRef.current.dailyProfitTarget ?? 50;
@@ -3082,7 +3082,7 @@ export default function App() {
       
       // Final Session Check: Don't trade if we just hit TP/SL in the ref
       let isFinalLimitHit = false;
-      if (isRayzMatches) {
+      if (isRayzMatches || isMatchesFixer) {
         isFinalLimitHit = false;
       } else if (isMasterTrader) {
         const dailyProfitGoal = configRef.current.dailyProfitTarget ?? 50;
@@ -3099,8 +3099,8 @@ export default function App() {
          return;
       }
       
-      // Ensure only one active contract at a time for all single-asset bots to enforce martingale accuracy, EXCEPT Rayz, Differs Pro burst, Master Over Under v1, and Master Scalper (multi-market)
-      if (!isManual && !isRayzMatches && !isMasterScalper && !isDiffersProBurst && activeBotIdRef.current !== 'MASTER_OVER_UNDER_V1' && activeContractIdRef.current) {
+      // Ensure only one active contract at a time for all single-asset bots to enforce martingale accuracy, EXCEPT Rayz, Matches Fixer, Differs Pro burst, Master Over Under v1, and Master Scalper (multi-market)
+      if (!isManual && !isRayzMatches && !isMatchesFixer && !isMasterScalper && !isDiffersProBurst && activeBotIdRef.current !== 'MASTER_OVER_UNDER_V1' && activeContractIdRef.current) {
          console.log(`${activeBotIdRef.current}: Skipping - session locked by ${activeContractIdRef.current}`);
          return;
       }
@@ -5774,7 +5774,7 @@ export default function App() {
 
           // Terminal check after results
           let isPostResultTerminalHit = false;
-          if (activeBotIdRef.current === 'RAYZ_MATCHES_V1') {
+          if (activeBotIdRef.current === 'RAYZ_MATCHES_V1' || activeBotIdRef.current === 'MATCHES_FIXER') {
             isPostResultTerminalHit = false;
           } else if (activeBotIdRef.current === 'MASTER_TRADER') {
             const dailyProfitGoal = configRef.current.dailyProfitTarget ?? 50;
@@ -5804,7 +5804,7 @@ export default function App() {
             if ((!isLocked || isMatcher) && sessionRef.current.isRunning) {
               // Final pre-trade check for ALL bots against thresholds
               let isPreTradeSessionTerminalHit = false;
-              if (activeBotIdRef.current === 'RAYZ_MATCHES_V1') {
+              if (activeBotIdRef.current === 'RAYZ_MATCHES_V1' || activeBotIdRef.current === 'MATCHES_FIXER') {
                 isPreTradeSessionTerminalHit = false;
               } else if (activeBotIdRef.current === 'MASTER_TRADER') {
                 const dailyProfitGoal = configRef.current.dailyProfitTarget ?? 50;
@@ -5829,7 +5829,7 @@ export default function App() {
           } else if (isRunning) {
           // Extra safety: stop if target/loss hit but flags weren't caught
           let isSafetyTerminalHit = false;
-          if (activeBotIdRef.current === 'RAYZ_MATCHES_V1') {
+          if (activeBotIdRef.current === 'RAYZ_MATCHES_V1' || activeBotIdRef.current === 'MATCHES_FIXER') {
             isSafetyTerminalHit = false;
           } else if (activeBotIdRef.current === 'MASTER_TRADER') {
             const dailyProfitGoal = configRef.current.dailyProfitTarget ?? 50;
@@ -5987,13 +5987,17 @@ export default function App() {
 
     const unsubscribe = derivService.onMessage(messageHandler);
     derivService.onError((err) => {
-      console.error('Deriv Connection Error:', err);
+      console.warn('Deriv Connection Error:', err);
       setIsConnecting(false);
-      setLoginError("Connection failed. Check your token and network.");
+      if (!derivService.isGuestModePrivate) {
+        setLoginError("Connection failed. Check your token and network.");
+      }
     });
     derivService.onClose(() => {
-      setIsAuthorized(false);
       setIsConnecting(false);
+      if (!derivService.isGuestModePrivate) {
+        setIsAuthorized(false);
+      }
     });
 
     return () => {
@@ -6572,8 +6576,8 @@ export default function App() {
     if (accounts && accounts.length > 0) {
       addNotification(`Extracted ${accounts.length} accounts from pasted text!`, 'success');
       const isDemo = accounts[0].acct.startsWith('VR');
-      const targetAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
-      if (appId === '1089' || appId === '33CghEw1sNiHi9NkWtpRI' || !appId) {
+      const targetAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
+      if (appId === '1089' || appId === '33DvVLMkpn3LE0OFVU3GG' || !appId) {
         setAppId(targetAppId);
         localStorage.setItem('rayz_app_id', targetAppId);
         derivService.setAppId(targetAppId);
@@ -6647,14 +6651,14 @@ export default function App() {
         if (accounts && accounts.length > 0) {
            detectedAccounts = accounts;
            const isDemo = accounts[0].acct.startsWith('VR');
-           detectedEnvironmentAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
+           detectedEnvironmentAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
            
            // Configure environment on-the-fly
            setAppId(detectedEnvironmentAppId);
            localStorage.setItem('rayz_app_id', detectedEnvironmentAppId);
            derivService.setAppId(detectedEnvironmentAppId);
            
-           addNotification(`Auto-selected ${isDemo ? 'Demo (1089)' : 'Real (33CghEw1sNiHi9NkWtpRI)'} mode from pasted details`, "success");
+           addNotification(`Auto-selected ${isDemo ? 'Demo (1089)' : 'Real (33DvVLMkpn3LE0OFVU3GG)'} mode from pasted details`, "success");
         }
      } else {
         const candidates = getPotentialTokens(targetToken);
@@ -6713,7 +6717,7 @@ export default function App() {
             const firstAccount = payload.accounts[0];
             const urlToken = firstAccount.token;
             const isDemo = firstAccount.acct.startsWith('VR');
-            const detectedAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
+            const detectedAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
             setToken(urlToken);
             localStorage.setItem('rayz_token', urlToken);
             setAppId(detectedAppId);
@@ -6748,7 +6752,7 @@ export default function App() {
             let detectedAppId = appId || '1089';
             if (accounts && accounts.length > 0) {
               const isDemo = accounts[0].acct.startsWith('VR');
-              detectedAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
+              detectedAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
               setAppId(detectedAppId);
               localStorage.setItem('rayz_app_id', detectedAppId);
               derivService.setAppId(detectedAppId);
@@ -6913,10 +6917,10 @@ export default function App() {
           
           if (isPossiblyGeminiKey) {
              troubleshootingTip = " CRITICAL: You pasted a Google Gemini API Key! To connect, you must use a Deriv API Token, which you can create in Account Settings > API Token on deriv.com.";
-          } else if (appId === '16929' || appId === '33CghEw1sNiHi9NkWtpRI') {
+          } else if (appId === '16929' || appId === '33DvVLMkpn3LE0OFVU3GG') {
               troubleshootingTip = ` You are connecting under Premium Real Mode (App ID ${appId}), which requires a Real API Token. If this is a Demo/Virtual token, please select 'Demo (1089)' above and try again. Also, make sure that both 'Read' and 'Trade' boxes are checked on your Deriv token dashboard.`;
           } else if (appId === '1089') {
-              troubleshootingTip = " You are connecting under Demo Practice Mode (App ID 1089), which requires a Demo/Virtual API Token. If you are using a Real token, please select 'RAYZ Pro (33CghEw1sNiHi9NkWtpRI)' above and try again. ";
+              troubleshootingTip = " You are connecting under Demo Practice Mode (App ID 1089), which requires a Demo/Virtual API Token. If you are using a Real token, please select 'RAYZ Pro (33DvVLMkpn3LE0OFVU3GG)' above and try again. ";
           } else {
              troubleshootingTip = " Verification Checklist:\n1. Ensure the token has both 'Read' and 'Trade' scopes enabled on your Deriv API Settings dashboard.\n2. Verify you did not copy a masked token like (••••). Deriv only shows the token once upon creation; we support only the raw, newly-created 15-character string.\n3. Verify your token matches the environment selected (Demo vs Real).";
           }
@@ -6962,9 +6966,9 @@ export default function App() {
     let redirectUri = window.location.origin + '/callback.html';
     const state = window.location.origin;
     
-    // If we are using the default App ID (33CghEw1sNiHi9NkWtpRI), we must redirect via the registered gateway callback.
+    // If we are using the default App ID (33DvVLMkpn3LE0OFVU3GG) or Real App ID (16929), we must redirect via the registered gateway callback.
     // If the current origin is already one of the whitelisted production domains, we can direct-callback to it.
-    if (appId === '33CghEw1sNiHi9NkWtpRI') {
+    if (appId === '33DvVLMkpn3LE0OFVU3GG' || appId === '16929') {
       const isWhitelistedDomain = 
         window.location.origin.includes('rayz-pro1.vercel.app') || 
         window.location.origin.includes('reyz-ro1.vercel.app') || 
@@ -7355,7 +7359,7 @@ export default function App() {
                                      <div className="flex gap-2.5 items-start">
                                         <span className="w-5 h-5 rounded bg-blue-500/10 border border-blue-500/25 flex items-center justify-center text-[10px] text-blue-400 font-bold shrink-0">6</span>
                                         <p className="text-[10.5px] text-[#94A3B8] leading-normal font-medium">
-                                           Paste the token below. Real tokens require <strong className="text-purple-400">RAYZ Pro (33CghEw1sNiHi9NkWtpRI)</strong> Mode and Demo tokens require <strong className="text-blue-400">Demo (1089)</strong> Mode.
+                                           Paste the token below. Real tokens require <strong className="text-purple-400">RAYZ Pro (33DvVLMkpn3LE0OFVU3GG)</strong> Mode and Demo tokens require <strong className="text-blue-400">Demo (1089)</strong> Mode.
                                         </p>
                                      </div>
                                   </div>
@@ -7383,7 +7387,7 @@ export default function App() {
                                 <span className={cn(
                                    "text-[9px] font-mono font-black px-2 py-0.5 rounded border uppercase tracking-wider",
                                    appId === '1089' ? "text-blue-400 bg-blue-500/10 border-blue-500/20" : 
-                                   appId === '33CghEw1sNiHi9NkWtpRI' ? "text-purple-400 bg-purple-500/10 border-purple-500/20" : 
+                                   appId === '33DvVLMkpn3LE0OFVU3GG' ? "text-purple-400 bg-purple-500/10 border-purple-500/20" : 
                                    appId === '16929' ? "text-[#10B981] bg-[#10B981]/10 border-[#10B981]/20" : 
                                    "text-amber-400 bg-amber-500/10 border-amber-500/20"
                                 )}>
@@ -7395,13 +7399,13 @@ export default function App() {
                                 <button
                                    type="button"
                                    onClick={() => {
-                                      setAppId('33CghEw1sNiHi9NkWtpRI');
-                                      localStorage.setItem('rayz_app_id', '33CghEw1sNiHi9NkWtpRI');
-                                      addNotification("Switched to RAYZ Pro (App ID 33CghEw1sNiHi9NkWtpRI)", "success");
+                                      setAppId('33DvVLMkpn3LE0OFVU3GG');
+                                      localStorage.setItem('rayz_app_id', '33DvVLMkpn3LE0OFVU3GG');
+                                      addNotification("Switched to RAYZ Pro (App ID 33DvVLMkpn3LE0OFVU3GG)", "success");
                                    }}
                                    className={cn(
                                       "py-3 rounded-[12px] font-bold text-[11px] uppercase tracking-tight transition-all active:scale-[0.97] border",
-                                      appId === '33CghEw1sNiHi9NkWtpRI' 
+                                      appId === '33DvVLMkpn3LE0OFVU3GG' 
                                          ? "bg-purple-600/10 border-purple-500 text-purple-400 shadow-[0_0_15px_rgba(168,85,247,0.1)]" 
                                          : "bg-[#060709] border-[#1E293B] text-[#94A3B8] hover:border-[#334155] hover:text-[#F8FAFC]"
                                    )}
@@ -7443,13 +7447,13 @@ export default function App() {
                                 <button
                                    type="button"
                                    onClick={() => {
-                                      if (appId === '1089' || appId === '16929' || appId === '33CghEw1sNiHi9NkWtpRI') {
+                                      if (appId === '1089' || appId === '16929' || appId === '33DvVLMkpn3LE0OFVU3GG') {
                                          setAppId('');
                                       }
                                    }}
                                    className={cn(
                                       "py-3 rounded-[12px] font-bold text-[11px] uppercase tracking-tight transition-all active:scale-[0.97] border",
-                                      (appId !== '1089' && appId !== '16929' && appId !== '33CghEw1sNiHi9NkWtpRI') 
+                                      (appId !== '1089' && appId !== '16929' && appId !== '33DvVLMkpn3LE0OFVU3GG') 
                                          ? "bg-amber-600/10 border-amber-500 text-amber-400" 
                                          : "bg-[#060709] border-[#1E293B] text-[#94A3B8] hover:border-[#334155] hover:text-[#F8FAFC]"
                                    )}
@@ -7458,7 +7462,7 @@ export default function App() {
                                 </button>
                              </div>
 
-                             {(appId !== '1089' && appId !== '16929' && appId !== '33CghEw1sNiHi9NkWtpRI') && (
+                             {(appId !== '1089' && appId !== '16929' && appId !== '33DvVLMkpn3LE0OFVU3GG') && (
                                 <motion.div 
                                    initial={{ opacity: 0, y: -5 }}
                                    animate={{ opacity: 1, y: 0 }}
@@ -7508,14 +7512,14 @@ export default function App() {
                                          if (accounts && accounts.length > 0) {
                                             detectedAccounts = accounts;
                                             const isDemo = accounts[0].acct.startsWith('VR');
-                                            detectedEnvironmentAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
+                                            detectedEnvironmentAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
                                             
                                             // Configure environment on-the-fly
                                             setAppId(detectedEnvironmentAppId);
                                             localStorage.setItem('rayz_app_id', detectedEnvironmentAppId);
                                             derivService.setAppId(detectedEnvironmentAppId);
                                             
-                                            addNotification(`Auto-selected ${isDemo ? 'Demo (1089)' : 'Real (33CghEw1sNiHi9NkWtpRI)'} mode from pasted details`, "success");
+                                            addNotification(`Auto-selected ${isDemo ? 'Demo (1089)' : 'Real (33DvVLMkpn3LE0OFVU3GG)'} mode from pasted details`, "success");
                                          }
                                       } else {
                                          const candidates = getPotentialTokens(val);
@@ -7656,12 +7660,12 @@ export default function App() {
                                              <span>App ID Mismatch: Real accounts often fail on ID 1089. <strong className="text-[#F8FAFC]">Recommended:</strong></span>
                                              <div className="flex gap-1.5 mt-2">
                                                 <button onClick={() => { 
-                                                   const targetId = '33CghEw1sNiHi9NkWtpRI';
+                                                   const targetId = '33DvVLMkpn3LE0OFVU3GG';
                                                    setAppId(targetId); 
                                                    localStorage.setItem('rayz_app_id', targetId); 
-                                                   addNotification("Switched to ID 33CghEw1sNiHi9NkWtpRI", "info");
+                                                   addNotification("Switched to ID 33DvVLMkpn3LE0OFVU3GG", "info");
                                                    if (token) handleLoginWithToken(token, targetId);
-                                                }} className="px-2.5 py-1.5 bg-blue-500/20 hover:bg-blue-500/30 rounded border border-blue-500/40 text-[10px] font-black text-blue-300 transition-all active:scale-95">USE APP ID 33CghEw1sNiHi9NkWtpRI</button>
+                                                }} className="px-2.5 py-1.5 bg-blue-500/20 hover:bg-blue-500/30 rounded border border-blue-500/40 text-[10px] font-black text-blue-300 transition-all active:scale-95">USE APP ID 33DvVLMkpn3LE0OFVU3GG</button>
                                                 <button onClick={() => { 
                                                    const targetId = '1089';
                                                    setAppId(targetId); 
@@ -8394,7 +8398,7 @@ export default function App() {
                             <div className="relative group/saved">
                               <button
                                 onClick={() => { 
-                                  const targetAppId = appId === '1089' ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                                  const targetAppId = appId === '1089' ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                                   if (targetAppId !== appId) {
                                     setAppId(targetAppId);
                                     localStorage.setItem('rayz_app_id', targetAppId);
@@ -8511,11 +8515,11 @@ export default function App() {
                                          const t = 'pat_e7b46a63cb4879c16dee82f733e22b9bb99df07a1acfa414065cf78e093749e9';
                                          setToken(t);
                                          localStorage.setItem('rayz_token', t);
-                                         setAppId('33CghEw1sNiHi9NkWtpRI');
-                                         localStorage.setItem('rayz_app_id', '33CghEw1sNiHi9NkWtpRI');
-                                         derivService.setAppId('33CghEw1sNiHi9NkWtpRI');
+                                         setAppId('33DvVLMkpn3LE0OFVU3GG');
+                                         localStorage.setItem('rayz_app_id', '33DvVLMkpn3LE0OFVU3GG');
+                                         derivService.setAppId('33DvVLMkpn3LE0OFVU3GG');
                                          addNotification("Active RAYZ Pro Real Broker Token loaded!", "success");
-                                         handleLoginWithToken(t, '33CghEw1sNiHi9NkWtpRI');
+                                         handleLoginWithToken(t, '33DvVLMkpn3LE0OFVU3GG');
                                       }}
                                       className={cn(
                                          "p-2 py-2 rounded-lg border text-left cursor-pointer transition-all active:scale-[0.98] flex flex-col justify-center",
@@ -8534,11 +8538,11 @@ export default function App() {
                                          const t = 'pat_6d958f75dc07749a287370534feba897e90ff2c6edf3c04098f515876f71e2a7';
                                          setToken(t);
                                          localStorage.setItem('rayz_token', t);
-                                         setAppId('33CghEw1sNiHi9NkWtpRI');
-                                         localStorage.setItem('rayz_app_id', '33CghEw1sNiHi9NkWtpRI');
-                                         derivService.setAppId('33CghEw1sNiHi9NkWtpRI');
+                                         setAppId('33DvVLMkpn3LE0OFVU3GG');
+                                         localStorage.setItem('rayz_app_id', '33DvVLMkpn3LE0OFVU3GG');
+                                         derivService.setAppId('33DvVLMkpn3LE0OFVU3GG');
                                          addNotification("Markup Commission Broker Token loaded!", "success");
-                                         handleLoginWithToken(t, '33CghEw1sNiHi9NkWtpRI');
+                                         handleLoginWithToken(t, '33DvVLMkpn3LE0OFVU3GG');
                                       }}
                                       className={cn(
                                          "p-2 py-2 rounded-lg border text-left cursor-pointer transition-all active:scale-[0.98] flex flex-col justify-center",
@@ -8618,8 +8622,8 @@ export default function App() {
                                               const { accounts } = extractDerivToken(e.target.value);
                                               if (accounts && accounts.length > 0) {
                                                  const isDemo = accounts[0].acct.startsWith('VR');
-                                                 const targetAppId = isDemo ? '1089' : '33CghEw1sNiHi9NkWtpRI';
-                                                 if (appId === '1089' || appId === '33CghEw1sNiHi9NkWtpRI' || !appId) {
+                                                 const targetAppId = isDemo ? '1089' : '33DvVLMkpn3LE0OFVU3GG';
+                                                 if (appId === '1089' || appId === '33DvVLMkpn3LE0OFVU3GG' || !appId) {
                                                     setAppId(targetAppId);
                                                     localStorage.setItem('rayz_app_id', targetAppId);
                                                     derivService.setAppId(targetAppId);
@@ -8909,7 +8913,7 @@ export default function App() {
                                setIsAuthorized(false);
                                setAccountType(null);
                                
-                               const targetAppId = (targetType === 'Real' && appId === '1089') ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                               const targetAppId = (targetType === 'Real' && appId === '1089') ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                                if (targetAppId !== appId) {
                                  setAppId(targetAppId);
                                  localStorage.setItem('rayz_app_id', targetAppId);
@@ -9042,7 +9046,7 @@ export default function App() {
                                         setAccountType(null);
                                         const targetToken = (savedTokens[acc.loginid] || savedTokens[typeKey])!;
                                         
-                                        const targetAppId = (!isVirtual && appId === '1089') ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                                        const targetAppId = (!isVirtual && appId === '1089') ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                                         if (targetAppId !== appId) {
                                           setAppId(targetAppId);
                                           localStorage.setItem('rayz_app_id', targetAppId);
@@ -9063,7 +9067,7 @@ export default function App() {
                                            if (e.key === 'Enter') {
                                               const t = (e.currentTarget as HTMLInputElement).value;
                                               if (t) {
-                                                const targetAppId = (!isVirtual && appId === '1089') ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                                                const targetAppId = (!isVirtual && appId === '1089') ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                                                 if (targetAppId !== appId) {
                                                   setAppId(targetAppId);
                                                   localStorage.setItem('rayz_app_id', targetAppId);
@@ -9105,7 +9109,7 @@ export default function App() {
                               setIsAuthorized(false); 
                               setAccountType(null);
                               
-                              const targetAppId = appId === '1089' ? '33CghEw1sNiHi9NkWtpRI' : appId;
+                              const targetAppId = appId === '1089' ? '33DvVLMkpn3LE0OFVU3GG' : appId;
                               if (targetAppId !== appId) {
                                 setAppId(targetAppId);
                                 localStorage.setItem('rayz_app_id', targetAppId);
@@ -11944,7 +11948,7 @@ function CopyTrading({
 
   // Local state for edit dashboard controls
   const [localToken, setLocalToken] = useState(() => realCopierToken || savedRealToken || '');
-  const [localAppId, setLocalAppId] = useState(() => realCopierAppId || '33CghEw1sNiHi9NkWtpRI');
+  const [localAppId, setLocalAppId] = useState(() => realCopierAppId || '33DvVLMkpn3LE0OFVU3GG');
   const [showConfig, setShowConfig] = useState(false);
 
   // Synchronize when parent values change
@@ -11974,10 +11978,10 @@ function CopyTrading({
     }
 
     setRealCopierToken(cleanToken);
-    setRealCopierAppId(cleanAppId || '33CghEw1sNiHi9NkWtpRI');
+    setRealCopierAppId(cleanAppId || '33DvVLMkpn3LE0OFVU3GG');
 
     localStorage.setItem('rayz_copier_token', cleanToken);
-    localStorage.setItem('rayz_copier_app_id', cleanAppId || '33CghEw1sNiHi9NkWtpRI');
+    localStorage.setItem('rayz_copier_app_id', cleanAppId || '33DvVLMkpn3LE0OFVU3GG');
 
     addNotification("Copier Connection Settings Saved successfully!", "success");
     setShowConfig(false);
@@ -12124,7 +12128,7 @@ function CopyTrading({
                            <div className="flex gap-1.5">
                              <input 
                                type="text"
-                               placeholder="App ID (RAYZ Pro: 33CghEw1sNiHi9NkWtpRI)"
+                               placeholder="App ID (RAYZ Pro: 33DvVLMkpn3LE0OFVU3GG)"
                                value={localAppId}
                                onChange={(e) => setLocalAppId(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
                                className="flex-1 bg-[#07090C] border border-[#2D3748] rounded-xl p-3 text-[11px] text-[#F8FAFC] focus:border-blue-500 outline-none transition-all font-mono"
@@ -12132,13 +12136,13 @@ function CopyTrading({
                            </div>
                            <div className="flex gap-1 mt-1">
                              <button 
-                               onClick={() => setLocalAppId('33CghEw1sNiHi9NkWtpRI')}
+                               onClick={() => setLocalAppId('33DvVLMkpn3LE0OFVU3GG')}
                                className={cn(
                                  "px-2 py-1 rounded text-[9px] font-black uppercase border border-dashed",
-                                 localAppId === '33CghEw1sNiHi9NkWtpRI' ? "bg-purple-500/10 border-purple-500/40 text-purple-400" : "bg-[#0A0B0E] border-[#2D3748] text-[#64748B] hover:text-white"
+                                 localAppId === '33DvVLMkpn3LE0OFVU3GG' ? "bg-purple-500/10 border-purple-500/40 text-purple-400" : "bg-[#0A0B0E] border-[#2D3748] text-[#64748B] hover:text-white"
                                )}
                              >
-                               RAYZ Pro (33CghEw1sNiHi9NkWtpRI)
+                               RAYZ Pro (33DvVLMkpn3LE0OFVU3GG)
                              </button>
                              <button 
                                onClick={() => setLocalAppId('1089')}
@@ -12169,12 +12173,12 @@ function CopyTrading({
                          </p>
                          <p className="flex justify-between">
                            <span className="text-[#64748B]">Real App ID:</span>
-                           <span className="font-mono text-slate-300 font-extrabold">{realCopierAppId || '33CghEw1sNiHi9NkWtpRI'}</span>
+                           <span className="font-mono text-slate-300 font-extrabold">{realCopierAppId || '33DvVLMkpn3LE0OFVU3GG'}</span>
                          </p>
                          
                          {demoToRealStatus.includes("API Error") && (
                            <div className="mt-2.5 p-2 rounded bg-rose-500/5 border border-rose-500/20 text-rose-300 leading-relaxed text-[9.5px]">
-                             <strong>Connection Alert:</strong> Deriv rejected the credentials with error. Try switching App ID between 33CghEw1sNiHi9NkWtpRI and 1089 above to match your API token permissions, and verify "Trade" scope is active.
+                             <strong>Connection Alert:</strong> Deriv rejected the credentials with error. Try switching App ID between 33DvVLMkpn3LE0OFVU3GG and 1089 above to match your API token permissions, and verify "Trade" scope is active.
                            </div>
                          )}
                        </div>

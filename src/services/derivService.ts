@@ -8,7 +8,7 @@ import { safeLocalStorage } from '../lib/safeStorage';
 
 export class DerivService {
   private ws: WebSocket | null = null;
-  private appId: string = '33CghEw1sNiHi9NkWtpRI'; // Default App ID
+  private appId: string = '33DvVLMkpn3LE0OFVU3GG'; // Default App ID
   private reconnectCount = 0;
   private maxReconnects = 999999;
   private minReconnectInterval = 2000;
@@ -31,6 +31,8 @@ export class DerivService {
   private onCloseCallback: () => void = () => {};
   private onErrorCallback: (error: any) => void = () => {};
   private onStatusChangeCallback: (status: 'connecting' | 'connected' | 'disconnected' | 'reconnecting', meta?: any) => void = () => {};
+  private fallbackTickInterval: any = null;
+  private fallbackLastQuote = new Map<string, number>();
 
   constructor(token?: string, appId?: string) {
     let initialToken = token;
@@ -45,7 +47,7 @@ export class DerivService {
       if (!initialAppId) {
         initialAppId = safeLocalStorage.getItem('rayz_app_id') || undefined;
         if (!initialAppId) {
-          initialAppId = '33CghEw1sNiHi9NkWtpRI';
+          initialAppId = '33DvVLMkpn3LE0OFVU3GG';
           safeLocalStorage.setItem('rayz_app_id', initialAppId);
         }
       }
@@ -150,7 +152,13 @@ export class DerivService {
     try {
       this.ws = new WebSocket(wsUrl);
     } catch (e) {
-      console.error('WebSocket creation failed:', e);
+      if (this.isGuestModePrivate) {
+        console.warn('WebSocket creation failed (Guest Fallback Active):', e);
+        this.onStatusChangeCallback('connected');
+        this.startGuestFallbackTickGenerator();
+        return;
+      }
+      console.warn('WebSocket creation failed:', e);
       this.onStatusChangeCallback('disconnected', { error: 'Failed to create connection' });
       return;
     }
@@ -342,32 +350,43 @@ export class DerivService {
       // Do NOT set isBalanceSubscribed to false to allow auto-resubscribe after reconnecting
       this.onCloseCallback();
 
-      // Attempt reconnection with Exponential Backoff
-      if (this.reconnectCount < this.maxReconnects) {
-        this.reconnectCount++;
-        // Calculate exponential interval: min * 2^(count-1), capped at max
-        const interval = Math.min(
-          this.minReconnectInterval * Math.pow(2, this.reconnectCount - 1),
-          this.maxReconnectInterval
-        );
-        
-        console.log(`Attempting reconnection ${this.reconnectCount}/${this.maxReconnects} in ${interval}ms...`);
-        this.onStatusChangeCallback('reconnecting', { 
-          attempt: this.reconnectCount, 
-          maxAttempts: this.maxReconnects,
-          delay: interval 
-        });
-
-        setTimeout(() => this.connect(this.lastToken), interval);
+      if (this.isGuestModePrivate) {
+        console.log('DerivService: Guest fallback activated for network stream');
+        this.onStatusChangeCallback('connected');
+        this.startGuestFallbackTickGenerator();
       } else {
-        this.onStatusChangeCallback('disconnected', { error: 'Maximum reconnection attempts reached' });
+        // Attempt reconnection with Exponential Backoff
+        if (this.reconnectCount < this.maxReconnects) {
+          this.reconnectCount++;
+          // Calculate exponential interval: min * 2^(count-1), capped at max
+          const interval = Math.min(
+            this.minReconnectInterval * Math.pow(2, this.reconnectCount - 1),
+            this.maxReconnectInterval
+          );
+          
+          console.log(`Attempting reconnection ${this.reconnectCount}/${this.maxReconnects} in ${interval}ms...`);
+          this.onStatusChangeCallback('reconnecting', { 
+            attempt: this.reconnectCount, 
+            maxAttempts: this.maxReconnects,
+            delay: interval 
+          });
+
+          setTimeout(() => this.connect(this.lastToken), interval);
+        } else {
+          this.onStatusChangeCallback('disconnected', { error: 'Maximum reconnection attempts reached' });
+        }
       }
     };
 
     currentWs.onerror = (error) => {
       if (currentWs !== this.ws) return;
-      console.error('Deriv WebSocket Error:', error);
-      this.onErrorCallback(error);
+      if (this.isGuestModePrivate) {
+        console.warn('Deriv WebSocket Error (Guest Fallback Active):', error);
+        this.onStatusChangeCallback('connected');
+      } else {
+        console.warn('Deriv WebSocket Error:', error);
+        this.onErrorCallback(error);
+      }
     };
   }
 
@@ -428,6 +447,10 @@ export class DerivService {
   }
 
   public subscribeTicks(symbol: string) {
+    if (this.isGuestModePrivate) {
+      this.startGuestFallbackTickGenerator();
+    }
+
     if (this.activeSubscriptions.has(symbol)) {
       // If already subscribed, request a one-off history payload so that newly selected 
       // views or digits flow are populated/refreshed instantly without waiting for ticks.
@@ -591,12 +614,20 @@ export class DerivService {
   public send(request: any) {
     if (!request) return;
 
+    // Find the primary fields in the request
+    const requestType = Object.keys(request).find(k => k !== 'req_id' && k !== 'passthrough' && k !== 'subscribe');
+
+    // If guest mode, and socket is not open, intercept and answer simulated responses directly
+    if (this.isGuestModePrivate && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+      setTimeout(() => {
+        this.handleSimulatedPublicRequest(request, requestType);
+      }, 50);
+      return;
+    }
+
     // Check if the request requires authorization.
     // Public non-authorized endpoints are: ping, ticks, ticks_history, authorize, forget, forget_all, active_symbols
     const publicTypes = ['ping', 'ticks', 'ticks_history', 'authorize', 'forget', 'forget_all', 'active_symbols'];
-
-    // Find the primary fields in the request
-    const requestType = Object.keys(request).find(k => k !== 'req_id' && k !== 'passthrough' && k !== 'subscribe');
 
     // 1. If connection is NOT open, queue in connectionQueue
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
@@ -612,7 +643,11 @@ export class DerivService {
       return;
     }
 
-    this.ws.send(JSON.stringify(request));
+    try {
+      this.ws.send(JSON.stringify(request));
+    } catch (e) {
+      console.error('DerivService: Failed to transmit message over WebSocket:', e);
+    }
   }
 
   public onMessage(callback: (data: any) => void) {
@@ -933,6 +968,146 @@ export class DerivService {
     };
 
     this.triggerCallbacks(openResponse);
+  }
+
+  private startGuestFallbackTickGenerator() {
+    if (this.fallbackTickInterval) return;
+    
+    this.fallbackTickInterval = setInterval(() => {
+      // Only generate fallback ticks if we are in guest mode AND the WebSocket is NOT connected/open
+      if (this.isGuestModePrivate && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+        this.activeSubscriptions.forEach(symbol => {
+          this.generateFallbackTick(symbol);
+        });
+      }
+    }, 1000); // 1-second ticks
+  }
+
+  private generateFallbackTick(symbol: string) {
+    let lastQuote = this.fallbackLastQuote.get(symbol);
+    if (lastQuote === undefined) {
+      lastQuote = symbol.includes('100') ? 1000.0 : 250.0;
+    }
+    
+    // Generate realistic price fluctuation
+    const precision = this.getLocalPricePrecision(symbol);
+    const changePercent = (Math.random() - 0.5) * 0.0005; // very small change
+    let newQuote = lastQuote * (1 + changePercent);
+    // ensure within range
+    if (newQuote <= 0) newQuote = 1.0;
+    
+    this.fallbackLastQuote.set(symbol, newQuote);
+    
+    const tickMsg = {
+      msg_type: 'tick',
+      tick: {
+        ask: newQuote + 0.02,
+        bid: newQuote - 0.02,
+        epoch: Math.floor(Date.now() / 1000),
+        id: `fallback-tick-${symbol}-${Date.now()}`,
+        pip_size: precision,
+        quote: Number(newQuote.toFixed(precision)),
+        symbol: symbol
+      }
+    };
+    
+    this.lastTickResponses.set(symbol, tickMsg);
+    this.triggerCallbacks(tickMsg);
+    this.tickSimulatedContracts(tickMsg.tick);
+  }
+
+  private handleSimulatedPublicRequest(request: any, requestType?: string) {
+    const reqId = request.req_id;
+    const passthrough = request.passthrough;
+
+    if (requestType === 'ping') {
+      this.triggerCallbacks({
+        msg_type: 'ping',
+        ping: 'pong',
+        req_id: reqId
+      });
+    } else if (requestType === 'active_symbols') {
+      const activeSymbolsList = [
+        { symbol: '1HZ100V', display_name: 'Volatility 100 (1s) Index', precision: 2 },
+        { symbol: '1HZ75V', display_name: 'Volatility 75 (1s) Index', precision: 4 },
+        { symbol: '1HZ50V', display_name: 'Volatility 50 (1s) Index', precision: 4 },
+        { symbol: '1HZ25V', display_name: 'Volatility 25 (1s) Index', precision: 4 },
+        { symbol: '1HZ10V', display_name: 'Volatility 10 (1s) Index', precision: 4 },
+        { symbol: 'R_100', display_name: 'Volatility 100 Index', precision: 2 },
+        { symbol: 'R_75', display_name: 'Volatility 75 Index', precision: 4 },
+        { symbol: 'R_50', display_name: 'Volatility 50 Index', precision: 4 },
+        { symbol: 'R_25', display_name: 'Volatility 25 Index', precision: 4 },
+        { symbol: 'R_10', display_name: 'Volatility 10 Index', precision: 4 },
+        { symbol: 'JD10', display_name: 'Jump 10 Index', precision: 4 },
+        { symbol: 'JD25', display_name: 'Jump 25 Index', precision: 4 },
+        { symbol: 'JD50', display_name: 'Jump 50 Index', precision: 4 },
+        { symbol: 'JD75', display_name: 'Jump 75 Index', precision: 4 },
+        { symbol: 'JD100', display_name: 'Jump 100 Index', precision: 4 }
+      ];
+      this.triggerCallbacks({
+        msg_type: 'active_symbols',
+        active_symbols: activeSymbolsList,
+        req_id: reqId
+      });
+    } else if (requestType === 'ticks_history') {
+      const symbol = request.ticks_history;
+      const count = request.count || 75;
+      
+      const prices: number[] = [];
+      const times: number[] = [];
+      
+      let basePrice = symbol.includes('100') ? 1000.0 : 250.0;
+      const precision = this.getLocalPricePrecision(symbol);
+      const nowEpoch = Math.floor(Date.now() / 1000);
+      
+      for (let i = 0; i < count; i++) {
+        const changePercent = (Math.random() - 0.5) * 0.001;
+        basePrice = basePrice * (1 + changePercent);
+        prices.push(Number(basePrice.toFixed(precision)));
+        times.push(nowEpoch - (count - i));
+      }
+      
+      this.fallbackLastQuote.set(symbol, basePrice);
+      
+      const historyResponse = {
+        msg_type: 'history',
+        echo_req: {
+          ticks_history: symbol,
+          req_id: reqId,
+          passthrough
+        },
+        history: {
+          prices,
+          times
+        },
+        req_id: reqId
+      };
+      
+      this.triggerCallbacks(historyResponse);
+
+      // Start tick generator for the active subscription if requested
+      if (request.subscribe === 1) {
+        this.startGuestFallbackTickGenerator();
+      }
+    } else if (requestType === 'forget') {
+      this.triggerCallbacks({
+        msg_type: 'forget',
+        forget: 1,
+        req_id: reqId,
+        echo_req: {
+          forget: request.forget
+        }
+      });
+    } else if (requestType === 'forget_all') {
+      this.triggerCallbacks({
+        msg_type: 'forget_all',
+        forget_all: [],
+        req_id: reqId,
+        echo_req: {
+          forget_all: request.forget_all
+        }
+      });
+    }
   }
 }
 

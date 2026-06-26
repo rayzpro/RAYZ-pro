@@ -23,22 +23,48 @@ import firebaseConfig from '../../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-let firestoreDb: any;
+let isIframe = false;
 try {
-  firestoreDb = initializeFirestore(app, {
-    localCache: persistentLocalCache({
-      tabManager: persistentMultipleTabManager()
-    }),
-    experimentalForceLongPolling: true,
-  }, firebaseConfig.firestoreDatabaseId || undefined);
-} catch (err) {
-  console.warn("Firestore persistent cache failed, trying with simple memory cache:", err);
+  isIframe = typeof window !== 'undefined' && window.self !== window.top;
+} catch (e) {
+  isIframe = true;
+}
+
+// Check if IndexedDB is available and not blocked by iframe/sandbox policies
+let isIndexedDbAvailable = false;
+try {
+  isIndexedDbAvailable = typeof window !== 'undefined' && !!window.indexedDB;
+} catch (e) {
+  isIndexedDbAvailable = false;
+}
+
+let firestoreDb: any;
+if (!isIframe && isIndexedDbAvailable) {
+  try {
+    firestoreDb = initializeFirestore(app, {
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager()
+      }),
+      experimentalForceLongPolling: true,
+    }, firebaseConfig.firestoreDatabaseId || undefined);
+  } catch (err) {
+    console.warn("Firestore persistent cache failed, trying with simple memory cache:", err);
+    try {
+      firestoreDb = initializeFirestore(app, {
+        experimentalForceLongPolling: true,
+      }, firebaseConfig.firestoreDatabaseId || undefined);
+    } catch (err2) {
+      console.warn("Firestore basic initialize failed, falling back to standard getFirestore:", err2);
+      firestoreDb = getFirestore(app);
+    }
+  }
+} else {
+  console.log("RAYZ Pro: Iframe or restricted storage environment, using standard Firestore client with memory cache");
   try {
     firestoreDb = initializeFirestore(app, {
       experimentalForceLongPolling: true,
     }, firebaseConfig.firestoreDatabaseId || undefined);
-  } catch (err2) {
-    console.warn("Firestore basic initialize failed, falling back to standard getFirestore:", err2);
+  } catch (err) {
     firestoreDb = getFirestore(app);
   }
 }

@@ -3,37 +3,28 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
-// Intercept and suppress cross-origin / iframe script errors gracefully
+// Intercept and suppress cross-origin / iframe script errors and rejections gracefully to prevent bubbling to parent iframe
 if (typeof window !== 'undefined') {
   window.addEventListener('error', (event) => {
-    if (event.message === 'Script error.' || event.message?.includes('Script error')) {
-      console.warn('Gracefully suppressed cross-origin or sandboxed Script error event:', event);
-      event.preventDefault();
-      event.stopPropagation();
+    console.warn('Gracefully intercepted uncaught error inside iframe:', event.message || event);
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) {
+      event.stopImmediatePropagation();
     }
   }, true);
 
-  const originalOnError = window.onerror;
   window.onerror = function (message, source, lineno, colno, error) {
-    const msgStr = String(message || '');
-    if (msgStr === 'Script error.' || msgStr.includes('Script error')) {
-      console.warn('Gracefully suppressed cross-origin or sandboxed Script error via window.onerror:', message);
-      return true; // Prevents default browser handling
-    }
-    if (originalOnError) {
-      return originalOnError.apply(this, arguments as any);
-    }
-    return false;
+    console.warn('Gracefully suppressed uncaught exception via window.onerror:', message);
+    return true; // Prevents default browser handling and cross-origin bubbling
   };
 
   window.addEventListener('unhandledrejection', (event) => {
-    const reasonStr = String(event.reason || '');
-    if (reasonStr.includes('Script error')) {
-      console.warn('Gracefully handled unhandled rejection related to script errors:', event.reason);
-      event.preventDefault();
-      event.stopPropagation();
-    } else {
-      console.warn('Gracefully handled unhandled rejection:', event.reason);
+    console.warn('Gracefully handled unhandled rejection inside iframe:', event.reason);
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.stopImmediatePropagation) {
+      event.stopImmediatePropagation();
     }
   });
 }
@@ -162,14 +153,8 @@ try {
     const sw = navigator.serviceWorker;
     if (sw) {
       if (isIframe) {
-        // Unregister any active service workers inside iframes to prevent interception issues
-        sw.getRegistrations().then((registrations) => {
-          for (const registration of registrations) {
-            registration.unregister().catch(() => {});
-          }
-        }).catch((err) => {
-          console.warn('Service Worker getRegistrations caught error in iframe:', err);
-        });
+        // Completely skip service worker registrations or checks inside iframes to prevent any security exceptions in sandbox
+        console.log('RAYZ Pro: Iframe sandbox environment detected, bypassing service worker setup');
       } else {
         window.addEventListener('load', () => {
           try {

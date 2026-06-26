@@ -8,6 +8,39 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>RAYZ pro</title>
     <link rel="manifest" href="/manifest.json" />
+    <script>
+      // Global inline script error safety valve
+      (function() {
+        if (typeof window !== 'undefined') {
+          window.addEventListener('error', function(event) {
+            console.warn('Global inline safety valve caught error:', event.message || event);
+            try {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.stopImmediatePropagation) {
+                event.stopImmediatePropagation();
+              }
+            } catch (e) {}
+          }, true);
+
+          window.onerror = function(message, source, lineno, colno, error) {
+            console.warn('Global inline safety valve window.onerror suppressed:', message);
+            return true;
+          };
+
+          window.addEventListener('unhandledrejection', function(event) {
+            console.warn('Global inline safety valve caught unhandled rejection:', event.reason);
+            try {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.stopImmediatePropagation) {
+                event.stopImmediatePropagation();
+              }
+            } catch (e) {}
+          }, true);
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

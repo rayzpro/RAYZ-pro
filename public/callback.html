@@ -71,6 +71,17 @@
             }
         }
 
+        let isCrossOrigin = false;
+        if (state) {
+            try {
+                const decodedState = decodeURIComponent(state);
+                const stateUrl = new URL(decodedState);
+                if (stateUrl.origin !== window.location.origin) {
+                    isCrossOrigin = true;
+                }
+            } catch (e) {}
+        }
+
         let hasOpener = false;
         try {
             hasOpener = !!window.opener;
@@ -79,20 +90,20 @@
         }
 
         function redirectToApp() {
+            let targetOrigin = window.location.origin;
             if (state) {
                 try {
                     const decodedState = decodeURIComponent(state);
                     const stateUrl = new URL(decodedState);
-                    // Redirect directly to the app home page of the state origin with all oauth parameters
-                    const targetUrl = stateUrl.origin + '/' + window.location.search + window.location.hash;
-                    console.log("Redirecting to app target URL: " + targetUrl);
-                    window.location.href = targetUrl;
-                    return;
+                    targetOrigin = stateUrl.origin;
                 } catch (e) {
                     console.warn("Invalid state URL:", e);
                 }
             }
-            window.location.href = '/';
+            // Preserve the query search params and hash (which contain the token/acct parameters)
+            const targetUrl = targetOrigin + '/' + window.location.search + window.location.hash;
+            console.log("Redirecting to app target URL: " + targetUrl);
+            window.location.href = targetUrl;
         }
 
         if (accounts.length > 0) {
@@ -103,7 +114,11 @@
                 console.warn("localStorage access denied in callback.html:", e);
             }
 
-            // Signal success to main window
+            // Always redirect back to the main app to guarantee successful login,
+            // which is highly robust against iframe sandbox boundaries.
+            console.log("OAuth successful! Redirecting back to Rayz Pro app...");
+            
+            // Try to notify opener if it exists just in case they are side-by-side
             if (hasOpener) {
                 try {
                     window.opener.postMessage({ 
@@ -111,42 +126,17 @@
                         accounts 
                     }, '*');
                 } catch (e) {
-                    console.error("Failed to post message to opener:", e);
+                    console.warn("Could not post message to opener:", e);
                 }
-                
-                // Allow a small delay (800ms) for message to be processed before closing/redirecting
-                setTimeout(() => {
-                    let closed = false;
-                    try {
-                        window.close();
-                        closed = true;
-                    } catch (e) {
-                        console.warn("Failed to close window:", e);
-                    }
-                    if (!closed) {
-                        redirectToApp();
-                    }
-                }, 800);
-            } else {
-                // Fallback for same-tab login - redirect directly to main app so mount effect processes it
-                redirectToApp();
             }
+
+            // Perform instant redirect
+            redirectToApp();
         } else {
             document.querySelector('.text').textContent = "Authorization Failed or Cancelled.";
             document.querySelector('.loader').style.display = 'none';
             setTimeout(() => {
-                let closed = false;
-                if (hasOpener) {
-                    try {
-                        window.close();
-                        closed = true;
-                    } catch (e) {
-                        console.warn("Failed to close window:", e);
-                    }
-                }
-                if (!closed) {
-                    redirectToApp();
-                }
+                redirectToApp();
             }, 3000);
         }
     </script>
