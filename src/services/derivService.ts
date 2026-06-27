@@ -72,6 +72,27 @@ export class DerivService {
     if (this.isGuestModePrivate) {
       this.lastAuthorizeResponse = null;
       this.lastBalanceResponse = null;
+      console.log('DerivService: Connecting in Guest Mode (local simulation active)');
+      
+      setTimeout(() => {
+        this.onStatusChangeCallback('connected');
+        this.triggerSimulatedAuthorize();
+        this.startGuestFallbackTickGenerator();
+        this.activeSubscriptions.forEach(symbol => {
+          console.log(`DerivService: Auto re-subscribing ticks stream for ${symbol} on guest simulation`);
+          this.send({ 
+            ticks_history: symbol, 
+            subscribe: 1,
+            end: 'latest',
+            count: 75,
+            style: 'ticks'
+          });
+        });
+        if (this.isBalanceSubscribed) {
+          this.sendSimulatedBalance(this.getGuestBalance());
+        }
+      }, 50);
+      return;
     }
 
     if (this.ws) {
@@ -100,30 +121,7 @@ export class DerivService {
             // Trigger simulated authorize instantly
             console.log("DerivService: Re-triggering simulated authorize on already open socket");
             setTimeout(() => {
-              const authResponse = {
-                msg_type: 'authorize',
-                authorize: {
-                  balance: this.getGuestBalance(),
-                  currency: 'USD',
-                  email: 'guest@rayz.pro',
-                  fullname: 'RAYZ Guest Pro',
-                  is_virtual: 1,
-                  loginid: 'GUEST12345',
-                  scopes: ['read', 'trade']
-                }
-              };
-              this.triggerCallbacks(authResponse);
-              
-              const balanceResponse = {
-                msg_type: 'balance',
-                balance: {
-                  balance: this.getGuestBalance(),
-                  currency: 'USD',
-                  id: 'guest_balance_id',
-                  loginid: 'GUEST12345'
-                }
-              };
-              this.triggerCallbacks(balanceResponse);
+              this.triggerSimulatedAuthorize();
             }, 50);
           }
           this.onStatusChangeCallback('connected');
@@ -173,6 +171,13 @@ export class DerivService {
       
       if (this.lastToken) {
         this.authorize(this.lastToken);
+      } else {
+        // Guest mode / no token
+        if (this.isGuestModePrivate) {
+          setTimeout(() => {
+            this.triggerSimulatedAuthorize();
+          }, 50);
+        }
       }
 
       // Re-subscribe to active subscriptions on newly created websocket connection (only for guest mode; auth-mode re-subscribes after successful authorization)
@@ -580,16 +585,18 @@ export class DerivService {
   public async getTicksHistory(symbol: string, count: number = 50): Promise<any> {
     return new Promise((resolve, reject) => {
       const requestId = Math.floor(Math.random() * 1000000);
+      let timeoutId: any = null;
       
       const unsubscribe = this.onMessage((data) => {
         if (data.req_id === requestId) {
           unsubscribe();
+          if (timeoutId) clearTimeout(timeoutId);
           if (data.error) reject(data.error);
           else resolve(data);
         }
       });
 
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (!this.isGuestModePrivate && (!this.ws || (this.ws.readyState !== WebSocket.OPEN && this.ws.readyState !== WebSocket.CONNECTING))) {
         unsubscribe();
         reject(new Error('WebSocket is not connected'));
         return;
@@ -604,7 +611,7 @@ export class DerivService {
       });
 
       // Timeout
-      setTimeout(() => {
+      timeoutId = setTimeout(() => {
         unsubscribe();
         reject(new Error(`History request for ${symbol} timed out`));
       }, 15000);
@@ -615,10 +622,14 @@ export class DerivService {
     if (!request) return;
 
     // Find the primary fields in the request
-    const requestType = Object.keys(request).find(k => k !== 'req_id' && k !== 'passthrough' && k !== 'subscribe');
+    const knownVerbs = ['ping', 'active_symbols', 'ticks_history', 'ticks', 'authorize', 'forget', 'forget_all', 'buy', 'proposal_open_contract', 'balance', 'proposal', 'transaction'];
+    let requestType = Object.keys(request).find(k => knownVerbs.includes(k));
+    if (!requestType) {
+      requestType = Object.keys(request).find(k => k !== 'req_id' && k !== 'passthrough' && k !== 'subscribe');
+    }
 
-    // If guest mode, and socket is not open, intercept and answer simulated responses directly
-    if (this.isGuestModePrivate && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+    // If guest mode, ALWAYS intercept and answer simulated responses directly
+    if (this.isGuestModePrivate) {
       setTimeout(() => {
         this.handleSimulatedPublicRequest(request, requestType);
       }, 50);
@@ -682,30 +693,7 @@ export class DerivService {
     // and balance to ensure components mounting post-connection are synchronized instantly.
     if (this.isGuestModePrivate && !this.lastAuthorizeResponse) {
       setTimeout(() => {
-        const authResponse = {
-          msg_type: 'authorize',
-          authorize: {
-            balance: this.getGuestBalance(),
-            currency: 'USD',
-            email: 'guest@rayz.pro',
-            fullname: 'RAYZ Guest Pro',
-            is_virtual: 1,
-            loginid: 'GUEST12345',
-            scopes: ['read', 'trade']
-          }
-        };
-        try { callback(authResponse); } catch (e) {}
-
-        const balanceResponse = {
-          msg_type: 'balance',
-          balance: {
-            balance: this.getGuestBalance(),
-            currency: 'USD',
-            id: 'guest_balance_id',
-            loginid: 'GUEST12345'
-          }
-        };
-        try { callback(balanceResponse); } catch (e) {}
+        this.triggerSimulatedAuthorize();
       }, 50);
     }
 
@@ -741,6 +729,7 @@ export class DerivService {
   }
 
   public isConnected() {
+    if (this.isGuestModePrivate) return true;
     return this.ws && this.ws.readyState === WebSocket.OPEN;
   }
 
@@ -761,6 +750,36 @@ export class DerivService {
     if (currentWs) {
       currentWs.close();
     }
+  }
+
+  private triggerSimulatedAuthorize() {
+    const authResponse = {
+      msg_type: 'authorize',
+      authorize: {
+        balance: this.getGuestBalance(),
+        currency: 'USD',
+        email: 'guest@rayz.pro',
+        fullname: 'RAYZ Guest Pro',
+        is_virtual: 1,
+        loginid: 'GUEST12345',
+        scopes: ['read', 'trade']
+      }
+    };
+    this.lastAuthorizeResponse = authResponse;
+    this.isAuthorized = true;
+    this.triggerCallbacks(authResponse);
+
+    const balanceResponse = {
+      msg_type: 'balance',
+      balance: {
+        balance: this.getGuestBalance(),
+        currency: 'USD',
+        id: 'guest_balance_id',
+        loginid: 'GUEST12345'
+      }
+    };
+    this.lastBalanceResponse = balanceResponse;
+    this.triggerCallbacks(balanceResponse);
   }
 
   private getGuestBalance(): number {
@@ -974,8 +993,8 @@ export class DerivService {
     if (this.fallbackTickInterval) return;
     
     this.fallbackTickInterval = setInterval(() => {
-      // Only generate fallback ticks if we are in guest mode AND the WebSocket is NOT connected/open
-      if (this.isGuestModePrivate && (!this.ws || this.ws.readyState !== WebSocket.OPEN)) {
+      // Only generate fallback ticks if we are in guest mode
+      if (this.isGuestModePrivate) {
         this.activeSubscriptions.forEach(symbol => {
           this.generateFallbackTick(symbol);
         });

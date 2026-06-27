@@ -22,6 +22,7 @@ export interface Tick {
   time: number;
   epoch: number;
   quote: number;
+  isHistory?: boolean;
 }
 
 export interface TradeConfig {

@@ -775,8 +775,20 @@ export default function App() {
     }
     return '';
   });
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [isGuestMode, setIsGuestMode] = useState(false);
+  const [isAuthorized, setIsAuthorized] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const savedToken = safeLocalStorage.getItem('rayz_token');
+      return !savedToken || savedToken === 'guest';
+    }
+    return true;
+  });
+  const [isGuestMode, setIsGuestMode] = useState(() => {
+    if (typeof window !== 'undefined') {
+      const savedToken = safeLocalStorage.getItem('rayz_token');
+      return !savedToken || savedToken === 'guest';
+    }
+    return true;
+  });
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [authTab, setAuthTab] = useState<'oauth' | 'token'>('oauth');
 
@@ -794,6 +806,13 @@ export default function App() {
   const [isWaitingForOAuth, setIsWaitingForOAuth] = useState(false);
   const [showHowToGetToken, setShowHowToGetToken] = useState(false);
   const [showAppIdGuide, setShowAppIdGuide] = useState(false);
+  const [guestStartingBalanceInput, setGuestStartingBalanceInput] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      const saved = safeLocalStorage.getItem('rayz_guest_balance');
+      return saved ? parseFloat(saved).toString() : '5000.00';
+    }
+    return '5000.00';
+  });
   const [appId, setAppId] = useState<string>(() => {
     const savedId = safeLocalStorage.getItem('rayz_app_id');
     const currentToken = safeLocalStorage.getItem('rayz_token') || 'guest';
@@ -1354,7 +1373,7 @@ export default function App() {
   const [windowWidth, setWindowWidth] = useState(window.innerWidth);
   const getSimSavedBalance = () => {
     const token = localStorage.getItem('rayz_token');
-    if (!token) {
+    if (!token || token === 'guest') {
       const savedSimBal = localStorage.getItem('rayz_guest_balance');
       return savedSimBal ? parseFloat(savedSimBal) : 5000.00;
     }
@@ -1366,7 +1385,7 @@ export default function App() {
 
   const getSimSavedInitialBalance = () => {
     const token = localStorage.getItem('rayz_token');
-    if (!token) {
+    if (!token || token === 'guest') {
       const savedSimBal = localStorage.getItem('rayz_guest_initial_balance');
       return savedSimBal ? parseFloat(savedSimBal) : 5000.00;
     }
@@ -1382,7 +1401,7 @@ export default function App() {
       initialBalanceRef.current = next;
       
       const token = localStorage.getItem('rayz_token');
-      if (!token && next !== null) {
+      if ((!token || token === 'guest') && next !== null) {
         localStorage.setItem('rayz_guest_initial_balance', next.toString());
       }
       return next;
@@ -1395,7 +1414,7 @@ export default function App() {
       balanceRef.current = next;
       
       const token = localStorage.getItem('rayz_token');
-      if (!token && next !== null) {
+      if ((!token || token === 'guest') && next !== null) {
         localStorage.setItem('rayz_guest_balance', next.toString());
       }
       
@@ -1430,11 +1449,12 @@ export default function App() {
   const [accountType, setAccountType] = useState<'Real' | 'Demo' | 'Guest' | null>(() => {
     if (typeof window !== 'undefined') {
       const savedToken = localStorage.getItem('rayz_token');
-      if (savedToken && savedToken !== 'guest') {
+      if (savedToken) {
+        if (savedToken === 'guest') return 'Guest';
         return savedToken.startsWith('pat_') ? 'Real' : 'Demo';
       }
     }
-    return null;
+    return 'Guest';
   });
   const [accountList, setAccountList] = useState<any[]>([]);
   const [tokenInputForAccountId, setTokenInputForAccountId] = useState<string | null>(null);
@@ -1480,8 +1500,12 @@ export default function App() {
         localStorage.removeItem('rayz_token');
         setToken('');
         derivService.disconnect();
-        setIsAuthorized(false);
-        setAccountType(null);
+        setIsAuthorized(true);
+        setIsGuestMode(true);
+        setAccountType('Guest');
+        setBalance(5000);
+        setInitialBalance(5000);
+        derivService.connect();
       }
       
       addNotification(`Successfully forgotten the saved ${key} API.`, 'success');
@@ -1495,7 +1519,7 @@ export default function App() {
     const effectiveToken = realCopierToken || savedTokens.real;
     const effectiveAppId = realCopierAppId || (appId === '1089' ? '33DvVLMkpn3LE0OFVU3GG' : appId);
 
-    if (isDemoToRealCopyingEnabled && accountType === 'Demo' && effectiveToken) {
+    if (isDemoToRealCopyingEnabled && (accountType === 'Demo' || accountType === 'Guest') && effectiveToken) {
       if (!demoToRealConnectionRef.current) {
         console.log(`[Demo to Real Copy] Initializing connection to Real account with App ID: ${effectiveAppId}...`);
         setRealSession({ wins: 0, losses: 0, totalProfit: 0 });
@@ -2761,7 +2785,7 @@ export default function App() {
     isDemoToRealCopyingEnabledRef.current = isDemoToRealCopyingEnabled;
   }, [isDemoToRealCopyingEnabled]);
 
-  const accountTypeRef = useRef<'Real' | 'Demo' | null>(accountType);
+  const accountTypeRef = useRef<'Real' | 'Demo' | 'Guest' | null>(accountType);
   useEffect(() => {
     accountTypeRef.current = accountType;
   }, [accountType]);
@@ -2838,7 +2862,7 @@ export default function App() {
         derivService.placeTrade(tradeParams);
         broadcastTrade(tradeParams);
 
-        if (isDemoToRealCopyingEnabledRef.current && accountTypeRef.current === 'Demo') {
+        if (isDemoToRealCopyingEnabledRef.current && (accountTypeRef.current === 'Demo' || accountTypeRef.current === 'Guest')) {
           if (demoToRealConnectionRef.current && demoToRealConnectionRef.current.isConnected() && demoToRealConnectionRef.current.isAuthorized) {
             let mirrorParams = { ...tradeParams };
             
@@ -4695,6 +4719,14 @@ export default function App() {
         derivService.getActiveSymbols();
         derivService.subscribeBalance();
         derivService.subscribeTicks(selectedMarketRef.current.symbol);
+
+        // Retrieve initial history for current market immediately upon authorization
+        derivService.send({
+          ticks_history: selectedMarketRef.current.symbol,
+          end: 'latest',
+          count: 75,
+          style: 'ticks'
+        });
       }
 
       if (data.msg_type === 'active_symbols') {
@@ -4889,7 +4921,8 @@ export default function App() {
           tick: p,
           quote: p,
           time: times[i] || 0,
-          epoch: times[i] || 0
+          epoch: times[i] || 0,
+          isHistory: true
         })).slice(-50);
         
         setTicks(tickHistory);
@@ -5290,7 +5323,7 @@ export default function App() {
         // MANUAL TRADING HOOK: Click Over or Under -> Wait for trigger digit -> Trade once and stop!
         if (isTargetMarket && manualTradePendingRef.current) {
           const activeTriggers = manualTriggerDigitsRef.current;
-          const isMatched = activeTriggers.length > 0 ? activeTriggers.includes(digit) : (digit === (configRef.current.triggerDigit ?? 0));
+          const isMatched = activeTriggers.length > 0 ? activeTriggers.includes(digit) : true;
           if (isMatched) {
             const contractType = manualTradePendingRef.current === 'OVER' ? 'DIGITOVER' : 'DIGITUNDER';
             const prediction = configRef.current.prediction ?? 2;
@@ -6453,19 +6486,19 @@ export default function App() {
       localStorage.removeItem('rayz_logout_requested');
       
       setToken('');
-      setIsGuestMode(false);
-      setAccountType(null);
-      setBalance(null);
-      setInitialBalance(null);
+      setIsGuestMode(true);
+      setAccountType('Guest');
+      setBalance(5000);
+      setInitialBalance(5000);
       setAccountList([]);
-      setIsAuthorized(false);
+      setIsAuthorized(true);
       setIsConnecting(false);
       setSession(prev => ({ ...prev, isRunning: false }));
       setStatus(TradeStatus.IDLE);
       
       derivService.disconnect();
       derivService.connect();
-      addNotification("Successfully disconnected your account.", "success");
+      addNotification("Successfully disconnected your account. Reverted to Guest Mode.", "success");
     }
   };
 
@@ -6789,8 +6822,8 @@ export default function App() {
       } else {
         derivService.disconnect();
         derivService.connect();
-        setIsGuestMode(false);
-        setIsAuthorized(false);
+        setIsGuestMode(true);
+        setIsAuthorized(true);
         setAutoLoginAttempted(true);
       }
     }
@@ -6970,13 +7003,14 @@ export default function App() {
     // If the current origin is already one of the whitelisted production domains, we can direct-callback to it.
     if (appId === '33DvVLMkpn3LE0OFVU3GG' || appId === '16929') {
       const isWhitelistedDomain = 
+        window.location.origin.includes('rayz-pron.vercel.app') || 
         window.location.origin.includes('rayz-pro1.vercel.app') || 
         window.location.origin.includes('reyz-ro1.vercel.app') || 
         window.location.origin.includes('rayz-pro.vercel.app') ||
         window.location.origin.includes('rayzpro.vercel.app');
         
       if (!isWhitelistedDomain) {
-        redirectUri = 'https://rayz-pro1.vercel.app/callback.html';
+        redirectUri = 'https://rayz-pron.vercel.app/callback.html';
       }
     }
     
@@ -7179,17 +7213,50 @@ export default function App() {
                                  <div className="flex-1 h-px bg-white/5" />
                               </div>
 
-                              <button
-                                 onClick={() => {
-                                    addNotification("Activating Guest Practice Mode...", "success");
-                                    handleLoginWithToken('guest');
-                                 }}
-                                 disabled={isConnecting}
-                                 className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-40 text-white py-4.5 rounded-[18px] flex items-center justify-center gap-2.5 text-[15px] font-black transition-all shadow-xl shadow-purple-600/20 active:scale-[0.98] cursor-pointer"
-                              >
-                                 <Sparkles size={18} className="text-white animate-pulse" />
-                                 <span className="uppercase tracking-tight">Trade as Guest (Practice)</span>
-                              </button>
+                              <div className="space-y-3.5 bg-[#11131C] border border-[#1E293B] rounded-[20px] p-4.5 text-left">
+                                 <div className="space-y-2">
+                                    <label className="block text-[9.5px] font-black uppercase tracking-[0.2em] text-[#94A3B8]">
+                                       Practice Account Balance
+                                    </label>
+                                    <div className="relative">
+                                       <span className="absolute left-4 top-1/2 -translate-y-1/2 font-mono font-black text-[#64748B] text-[12.5px] select-none">$</span>
+                                       <input
+                                          type="number"
+                                          step="500"
+                                          min="1"
+                                          placeholder="5000.00"
+                                          value={guestStartingBalanceInput}
+                                          onChange={(e) => {
+                                             setGuestStartingBalanceInput(e.target.value);
+                                          }}
+                                          className="w-full bg-[#060709] border border-[#1E293B] hover:border-[#334155] focus:border-purple-500 text-[#F8FAFC] pl-8 pr-4 py-3 rounded-[12px] text-[12.5px] font-mono font-bold tracking-tight outline-none transition-all focus:ring-4 focus:ring-purple-600/10"
+                                       />
+                                    </div>
+                                    <span className="block text-[9px] text-[#475569] leading-relaxed">
+                                       Specify the starting capital to practice with. You can change this anytime.
+                                    </span>
+                                 </div>
+
+                                 <button
+                                    onClick={() => {
+                                       const parsedBal = parseFloat(guestStartingBalanceInput);
+                                       const finalBal = (!isNaN(parsedBal) && parsedBal > 0) ? parsedBal : 5000.0;
+                                       
+                                       localStorage.setItem('rayz_guest_balance', finalBal.toFixed(2));
+                                       localStorage.setItem('rayz_guest_initial_balance', finalBal.toFixed(2));
+                                       setBalance(finalBal);
+                                       setInitialBalance(finalBal);
+
+                                       addNotification(`Practice Mode loaded with $${finalBal.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} balance!`, "success");
+                                       handleLoginWithToken('guest');
+                                    }}
+                                    disabled={isConnecting}
+                                    className="w-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 disabled:opacity-40 text-white py-4 rounded-[16px] flex items-center justify-center gap-2.5 text-[14px] font-black transition-all shadow-xl shadow-purple-600/20 active:scale-[0.98] cursor-pointer"
+                                 >
+                                    <Sparkles size={16} className="text-white animate-pulse" />
+                                    <span className="uppercase tracking-tight">Trade as Guest (Practice)</span>
+                                 </button>
+                              </div>
 
                               {/* PRO-TIP FOR IFRAME SANDBOX PASTE */}
                               <div className="text-[11px] bg-amber-500/5 p-4 rounded-[18px] border border-amber-500/15 leading-relaxed text-[#A8B2C1] space-y-1.5">
@@ -8222,7 +8289,25 @@ export default function App() {
           <div className="flex items-center gap-4">
             {isAuthorized ? (
               <div className="flex items-center gap-2">
-                                  <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#1A1D24] border border-[#2D3748] hover:border-[#4B5563] transition-all cursor-pointer h-9 select-none relative overflow-hidden group">
+                {accountType === 'Guest' && (
+                  <button
+                    onClick={() => setShowLoginModal(true)}
+                    className="flex items-center gap-1.5 px-3.5 py-2 bg-[#FF444F] hover:bg-[#E33E47] text-white rounded-full text-[11px] font-black uppercase tracking-wider transition-all shadow-md shadow-[#FF444F]/20 active:scale-95 shrink-0 cursor-pointer border border-[#FF444F]"
+                  >
+                    <LogIn size={12} />
+                    <span>Login with Deriv</span>
+                  </button>
+                )}
+                <div 
+                  onClick={() => {
+                    if (accountType === 'Guest') {
+                      setShowLoginModal(true);
+                    } else {
+                      handleDerivLogout();
+                    }
+                  }}
+                                    className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-[#1A1D24] border border-[#2D3748] hover:border-[#4B5563] transition-all cursor-pointer h-9 select-none relative overflow-hidden group"
+                                  >
                    {/* Account badge styled like Deriv Demo orange-red */}
                    <span className={cn(
                      "flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider shrink-0",
@@ -8312,7 +8397,8 @@ export default function App() {
         <motion.div
           className="flex h-full"
           style={{ width: "500%" }}
-          drag={isMobile ? "x" : false}
+          drag="x"
+          dragElastic={0.4}
           dragDirectionLock
           dragConstraints={{ left: 0, right: 0 }}
           onDragEnd={handleMasterDragEnd}
@@ -8357,7 +8443,7 @@ export default function App() {
           <aside 
             onPointerDown={isMobile ? stopDragPropagation : undefined}
             className={cn(
-              "bg-[#0A0B0E] p-5 flex flex-col gap-6 overflow-y-auto border-r border-[#2D3748] h-full",
+              "bg-[#0A0B0E] px-5 pt-5 pb-32 flex flex-col gap-6 overflow-y-auto border-r border-[#2D3748] h-full",
               isMobile ? "w-1/3" : "w-[280px]"
             )}
           >
@@ -8960,8 +9046,8 @@ export default function App() {
                              {savedTokens.real ? (
                                <button
                                  onClick={() => {
-                                   if (accountType !== 'Demo') {
-                                     addNotification("Mirror-sync can only be toggled and active while running on a Demo Account!", "info");
+                                   if (accountType !== 'Demo' && accountType !== 'Guest') {
+                                     addNotification("Mirror-sync can only be toggled and active while running on a Demo or Guest Account!", "info");
                                      return;
                                    }
                                    const nextState = !isDemoToRealCopyingEnabled;
@@ -8987,7 +9073,7 @@ export default function App() {
                              )}
                            </div>
                            
-                           {savedTokens.real && isDemoToRealCopyingEnabled && accountType === 'Demo' && (
+                           {savedTokens.real && isDemoToRealCopyingEnabled && (accountType === 'Demo' || accountType === 'Guest') && (
                              <div className="bg-[#10B981]/10 border border-[#10B981]/20 text-[9px] px-2.5 py-1.5 rounded-lg text-emerald-400 font-bold leading-relaxed flex items-center gap-1.5">
                                <div className="w-1.5 h-1.5 bg-gradient-to-r from-emerald-400 to-green-500 rounded-full animate-ping shrink-0" />
                                <span>Mirror copier synced onto Real Account securely.</span>
@@ -9215,7 +9301,7 @@ export default function App() {
           <section 
             onPointerDown={isMobile ? stopDragPropagation : undefined}
             className={cn(
-              "bg-[#050608] p-5 flex flex-col gap-8 overflow-y-auto no-drag h-full",
+              "bg-[#050608] px-5 pt-5 pb-32 flex flex-col gap-8 overflow-y-auto no-drag h-full",
               isMobile ? "w-1/3" : "flex-1"
             )}
           >
@@ -9749,7 +9835,7 @@ export default function App() {
                           const prevTick = ticks[ticks.length - 1 - i - 1];
                           const isUp = prevTick ? tick.quote >= prevTick.quote : true;
                           
-                          const isLatest = i === 0;
+                          const isLatest = i === 0 && !tick.isHistory;
                           
                           const relatedTrade = history.slice(0, 5).find(h => 
                             (h.entrySpot && Math.abs(h.entrySpot - tick.quote) < 0.00001) || 
@@ -9763,11 +9849,12 @@ export default function App() {
                             <motion.div 
                               key={`${tick.epoch}-${tick.quote}-${i}`}
                               initial={isLatest ? { x: -10, opacity: 0, scale: 1.05 } : false}
-                              animate={{ x: 0, opacity: 1, scale: 1 }}
+                              animate={{ x: 0, opacity: tick.isHistory ? 0.6 : 1, scale: 1 }}
                               transition={{ duration: 0.1 }}
                               className={cn(
                                 "flex justify-between items-center py-2 px-3 rounded-lg border border-transparent transition-all duration-100",
                                 isLatest ? "bg-white/[0.05] border-white/5 shadow-inner" : "hover:bg-white/[0.02]",
+                                tick.isHistory ? "bg-[#060709]/40 hover:bg-[#060709]/60" : "",
                                 isEntry ? "!bg-blue-500/15 !border-blue-500/40" : 
                                 isExit ? "!bg-purple-500/15 !border-purple-500/40" : ""
                               )}
@@ -9776,6 +9863,11 @@ export default function App() {
                                 <span className="text-[#475569] text-[9px] font-mono">
                                   {new Date(tick.epoch * 1000).toLocaleTimeString([], { hour12: false, second: '2-digit', minute: '2-digit' })}
                                 </span>
+                                {tick.isHistory && (
+                                  <span className="flex items-center gap-1 bg-[#1E293B] text-[#94A3B8] text-[7px] font-black px-1.5 py-0.5 rounded uppercase tracking-tighter border border-[#2D3748]/50">
+                                    <History size={8} className="text-[#64748B]" /> Hist
+                                  </span>
+                                )}
                                 {isEntry && <span className="bg-[#3B82F6] text-white text-[7px] font-black px-1.5 py-0.5 rounded uppercase tracking-tighter">Enter</span>}
                                 {isExit && <span className="bg-[#A855F7] text-white text-[7px] font-black px-1.5 py-0.5 rounded uppercase tracking-tighter">Exit</span>}
                               </div>
@@ -9873,7 +9965,7 @@ export default function App() {
           <aside 
             onPointerDown={isMobile ? stopDragPropagation : undefined}
             className={cn(
-              "bg-[#0A0B0E] p-5 flex flex-col gap-6 overflow-y-auto border-l border-[#2D3748] h-full",
+              "bg-[#0A0B0E] px-5 pt-5 pb-32 flex flex-col gap-6 overflow-y-auto border-l border-[#2D3748] h-full",
               isMobile ? "w-1/3" : "w-[300px]"
             )}
           >
@@ -10691,8 +10783,8 @@ export default function App() {
       </div>
         
         {/* PAGE 1: FREE BOTS */}
-        <div className="w-1/5 h-full flex-shrink-0 overflow-y-auto bg-[#0A0B0E] p-8 custom-scrollbar">
-          <div className="max-w-7xl mx-auto pb-20">
+        <div className="w-1/5 h-full flex-shrink-0 overflow-y-auto bg-[#0A0B0E] p-8 pb-32 custom-scrollbar">
+          <div className="max-w-7xl mx-auto pb-32">
             <header className="flex flex-col mb-10 gap-8">
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
                 <div>
@@ -10912,8 +11004,8 @@ export default function App() {
         </div>
 
         {/* PAGE 2: HISTORY */}
-        <div className="w-1/5 h-full flex-shrink-0 bg-[#0A0B0E] p-4 md:p-8 overflow-y-auto custom-scrollbar">
-            <div className="max-w-7xl mx-auto pb-20">
+        <div className="w-1/5 h-full flex-shrink-0 bg-[#0A0B0E] p-4 md:p-8 pb-32 overflow-y-auto custom-scrollbar">
+            <div className="max-w-7xl mx-auto pb-32">
               <header className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4">
                 <div>
                   <h1 className="text-3xl font-[900] text-[#F8FAFC] tracking-tighter italic uppercase">
@@ -11113,25 +11205,27 @@ export default function App() {
 
           {/* PAGE 3: ANALYSIS */}
           <div className="w-1/5 h-full flex-shrink-0 overflow-y-auto bg-[#0A0B0E] custom-scrollbar relative">
-          <AnalysisTool 
-            availableMarkets={availableMarkets} 
-            handleMarketChange={handleMarketChange}
-            setActiveBotId={setActiveBotId}
-            setConfig={setConfig}
-            setActiveView={setActiveView}
-            startSessionRef={startSessionRef}
-            getPricePrecision={getPricePrecision}
-            addNotification={addNotification}
-            derivService={derivService}
-            isRunning={session.isRunning}
-            stopSession={stopSession}
-            masterScalperSetups={potentialSetups}
-            currentSymbol={config.symbol}
-          />
+            <div className="pb-32">
+              <AnalysisTool 
+                availableMarkets={availableMarkets} 
+                handleMarketChange={handleMarketChange}
+                setActiveBotId={setActiveBotId}
+                setConfig={setConfig}
+                setActiveView={setActiveView}
+                startSessionRef={startSessionRef}
+                getPricePrecision={getPricePrecision}
+                addNotification={addNotification}
+                derivService={derivService}
+                isRunning={session.isRunning}
+                stopSession={stopSession}
+                masterScalperSetups={potentialSetups}
+                currentSymbol={config.symbol}
+              />
+            </div>
           </div>
 
           {/* PAGE 5: COPY TRADING */}
-          <div className="w-1/5 h-full flex-shrink-0 bg-[#0A0B0E] p-4 md:p-8 overflow-y-auto custom-scrollbar">
+          <div className="w-1/5 h-full flex-shrink-0 bg-[#0A0B0E] p-4 md:p-8 pb-32 overflow-y-auto custom-scrollbar">
              <CopyTrading 
                copyTokens={copyTokens} 
                setCopyTokens={setCopyTokens} 
@@ -11933,7 +12027,7 @@ function CopyTrading({
   setIsDemoToRealCopyingEnabled: (val: boolean) => void,
   demoToRealStatus: string,
   savedRealToken?: string,
-  accountType: 'Real' | 'Demo' | null,
+  accountType: 'Real' | 'Demo' | 'Guest' | null,
   realBalance: number | null,
   realSession: { wins: number, losses: number, totalProfit: number },
   realHistory: any[],
@@ -12053,12 +12147,12 @@ function CopyTrading({
           <div className="bg-[#15181E] border border-[#1E293B] rounded-3xl p-6">
             <SectionTitle className="mb-4">Demo-to-Real Mirror (Copier)</SectionTitle>
             <div className="space-y-4">
-               {accountType !== 'Demo' ? (
+               {(accountType !== 'Demo' && accountType !== 'Guest') ? (
                  <div className="bg-amber-500/10 border border-amber-500/20 text-amber-400 p-3 rounded-xl text-xs flex gap-2.5 items-start leading-relaxed">
                    <Info size={16} className="shrink-0 mt-0.5" />
                    <div>
                      <strong>Inactive:</strong> You are currently logged into a <span className="font-extrabold uppercase">Real</span> account. 
-                     <span className="block mt-1 text-[11px] text-slate-400">Please switch to your <strong className="text-orange-400">Demo Account</strong> to test strategies and transparently mirror trades onto your Real Account.</span>
+                     <span className="block mt-1 text-[11px] text-slate-400">Please switch to your <strong className="text-orange-400">Demo or Guest Account</strong> to test strategies and transparently mirror trades onto your Real Account.</span>
                    </div>
                  </div>
                ) : (

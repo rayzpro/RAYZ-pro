@@ -89,54 +89,83 @@
             console.warn("Accessing window.opener was blocked:", e);
         }
 
-        function redirectToApp() {
-            let targetOrigin = window.location.origin;
-            if (state) {
-                try {
-                    const decodedState = decodeURIComponent(state);
-                    const stateUrl = new URL(decodedState);
-                    targetOrigin = stateUrl.origin;
-                } catch (e) {
-                    console.warn("Invalid state URL:", e);
-                }
-            }
-            // Preserve the query search params and hash (which contain the token/acct parameters)
-            const targetUrl = targetOrigin + '/' + window.location.search + window.location.hash;
-            console.log("Redirecting to app target URL: " + targetUrl);
-            window.location.href = targetUrl;
-        }
-
         if (accounts.length > 0) {
-            // Store locally just in case same origin
-            try {
-                localStorage.setItem('deriv_oauth_payload', JSON.stringify({ accounts, timestamp: Date.now() }));
-            } catch (e) {
-                console.warn("localStorage access denied in callback.html:", e);
-            }
-
-            // Always redirect back to the main app to guarantee successful login,
-            // which is highly robust against iframe sandbox boundaries.
-            console.log("OAuth successful! Redirecting back to Rayz Pro app...");
-            
-            // Try to notify opener if it exists just in case they are side-by-side
-            if (hasOpener) {
+            if (isCrossOrigin) {
+                // We are on a different origin (e.g., vercel proxy gateway).
+                // We must redirect the popup/tab to the same callback page on the target origin
+                // so that we can write to localStorage and notify the opener under the same origin.
+                let targetOrigin = window.location.origin;
+                if (state) {
+                    try {
+                        const decodedState = decodeURIComponent(state);
+                        const stateUrl = new URL(decodedState);
+                        targetOrigin = stateUrl.origin;
+                    } catch (e) {
+                        console.warn("Invalid state URL:", e);
+                    }
+                }
+                const targetUrl = targetOrigin + '/callback.html' + window.location.search + window.location.hash;
+                console.log("Redirecting cross-origin callback to same-origin callback: " + targetUrl);
+                window.location.href = targetUrl;
+            } else {
+                // We are on the SAME origin as the app!
+                // Store locally so the parent window can read it
                 try {
-                    window.opener.postMessage({ 
-                        type: 'DERIV_OAUTH_SUCCESS', 
-                        accounts 
-                    }, '*');
+                    localStorage.setItem('deriv_oauth_payload', JSON.stringify({ accounts, timestamp: Date.now() }));
                 } catch (e) {
-                    console.warn("Could not post message to opener:", e);
+                    console.warn("localStorage access denied in callback.html:", e);
+                }
+
+                // Try to notify opener if it exists
+                if (hasOpener) {
+                    try {
+                        window.opener.postMessage({ 
+                            type: 'DERIV_OAUTH_SUCCESS', 
+                            accounts 
+                        }, '*');
+                    } catch (e) {
+                        console.warn("Could not post message to opener:", e);
+                    }
+                }
+
+                // If we are a popup with an opener, close the window cleanly after a tiny delay
+                if (hasOpener) {
+                    console.log("Same-origin popup success! Notifying opener and closing popup...");
+                    setTimeout(() => {
+                        window.close();
+                    }, 500);
+                } else {
+                    // No opener, we are probably in the main tab. Redirect to root app.
+                    console.log("Same-origin callback. No opener. Redirecting to app root...");
+                    let targetOrigin = window.location.origin;
+                    if (state) {
+                        try {
+                            const decodedState = decodeURIComponent(state);
+                            const stateUrl = new URL(decodedState);
+                            targetOrigin = stateUrl.origin;
+                        } catch (e) {
+                            console.warn("Invalid state URL:", e);
+                        }
+                    }
+                    const targetUrl = targetOrigin + '/' + window.location.search + window.location.hash;
+                    window.location.href = targetUrl;
                 }
             }
-
-            // Perform instant redirect
-            redirectToApp();
         } else {
             document.querySelector('.text').textContent = "Authorization Failed or Cancelled.";
             document.querySelector('.loader').style.display = 'none';
             setTimeout(() => {
-                redirectToApp();
+                let targetOrigin = window.location.origin;
+                if (state) {
+                    try {
+                        const decodedState = decodeURIComponent(state);
+                        const stateUrl = new URL(decodedState);
+                        targetOrigin = stateUrl.origin;
+                    } catch (e) {
+                        console.warn("Invalid state URL:", e);
+                    }
+                }
+                window.location.href = targetOrigin + '/';
             }, 3000);
         }
     </script>
